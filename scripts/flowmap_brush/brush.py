@@ -692,13 +692,20 @@ def _remember(cache, corner):
 
 def _dab(cache, dabs):
     """Apply one dab per (center, face, ray_dir, direction) entry. Where the brush and
-    its mirror overlap (near the symmetry line) each vertex takes the stronger one,
-    so it is painted once, not twice."""
+    its mirror overlap (near the symmetry line) each vertex is painted once, at the
+    stronger weight, and combs toward the weighted mix of both directions, so fur on
+    the middle line lies along it instead of taking whichever side came last."""
     best = {}
     for center, face, ray_dir, direction in dabs:
         for v, w in _gather(cache, center, face, ray_dir):
-            if v not in best or w > best[v][0]:
-                best[v] = (w, direction)
+            old_w, old_dir = best.get(v, (0.0, None))
+            if direction is not None:
+                part = frames.scale(direction, w)
+                direction_sum = part if old_dir is None else frames.add(old_dir, part)
+            else:
+                direction_sum = old_dir
+            best[v] = (max(old_w, w), direction_sum)
+    best = {v: (w, frames.normalize(d) if d is not None else None) for v, (w, d) in best.items()}
     weighted = [(v, wd[0]) for v, wd in best.items()]
     smooth = _stroke["smooth"]
     changed = []
