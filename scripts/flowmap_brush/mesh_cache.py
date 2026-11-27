@@ -83,6 +83,8 @@ class MeshCache(object):
         self.corner_face = []
         self.face_frames = []
         self.face_centers = []
+        face_areas = []
+        corner_uv_ids = []
         self.vert_corners = [[] for _ in range(self.num_verts)]
         neighbors = [set() for _ in range(self.num_verts)]
         missing_uv_faces = 0
@@ -95,9 +97,12 @@ class MeshCache(object):
             fverts = self.corner_vert[corner:corner + n]
             pts = [self.points[v] for v in fverts]
             if uv_counts[face] == n:
-                fuvs = [(us[i], vs[i]) for i in uv_ids[uv_pos:uv_pos + n]]
+                face_uv_ids = uv_ids[uv_pos:uv_pos + n]
+                fuvs = [(us[i], vs[i]) for i in face_uv_ids]
             else:
+                face_uv_ids = [-1 - face] * n
                 fuvs = None
+            corner_uv_ids.extend(face_uv_ids)
             uv_pos += uv_counts[face]
             frame = frames.face_frame(pts, fuvs)
             if frame is None:
@@ -113,15 +118,43 @@ class MeshCache(object):
                 self.vert_corners[v].append(corner + k)
                 neighbors[v].add(fverts[k - 1])
                 neighbors[v].add(fverts[(k + 1) % n])
+            face_area = 0.0
             if n >= 3:
                 for k in range(1, n - 1):
-                    area_sum += 0.5 * frames.length(frames.cross(
+                    face_area += 0.5 * frames.length(frames.cross(
                         frames.sub(pts[k], pts[0]), frames.sub(pts[k + 1], pts[0])))
+            face_areas.append(face_area)
+            area_sum += face_area
             corner += n
         self.face_start.append(corner)
         self.num_corners = corner
         self.neighbors = [list(s) for s in neighbors]
         self.missing_uv_faces = missing_uv_faces
+
+        # Corners of one vertex that share a UV point (same island) form a group.
+        # Each group gets one frame averaged from its faces and always holds one
+        # color, so colors blend smoothly across edges. Corners on UV seams fall
+        # into different groups and keep their own direction.
+        group_of = {}
+        self.corner_group = []
+        self.group_corners = []
+        self.vert_groups = [[] for _ in range(self.num_verts)]
+        for c in range(self.num_corners):
+            v = self.corner_vert[c]
+            key = (v, corner_uv_ids[c])
+            g = group_of.get(key)
+            if g is None:
+                g = len(self.group_corners)
+                group_of[key] = g
+                self.group_corners.append([])
+                self.vert_groups[v].append(g)
+            self.group_corners[g].append(c)
+            self.corner_group.append(g)
+        self.group_frames = []
+        for corners in self.group_corners:
+            faces = [self.corner_face[c] for c in corners]
+            self.group_frames.append(frames.average_frames(
+                [self.face_frames[f] for f in faces], [face_areas[f] for f in faces]))
 
         xs = [p[0] for p in self.points] or [0.0]
         ys = [p[1] for p in self.points] or [0.0]
@@ -195,8 +228,24 @@ class MeshCache(object):
         c = self.colors[corner]
         return frames.decode(c[0], c[1], self.flip)
 
+    def corner_frame(self, corner):
+        return self.group_frames[self.corner_group[corner]]
+
+    def group_uv(self, group):
+        """Average (du, dv) of a group's corners, or None if all are neutral."""
+        su = sv = 0.0
+        for c in self.group_corners[group]:
+            uv = self.corner_uv(c)
+            if uv is not None:
+                su += uv[0]
+                sv += uv[1]
+        l = math.hypot(su, sv)
+        if l <= 1e-6:
+            return None
+        return su / l, sv / l
+
     def corner_world_dir(self, corner):
-        frame = self.face_frames[self.corner_face[corner]]
+        frame = self.corner_frame(corner)
         uv = self.corner_uv(corner)
         if frame is None or uv is None:
             return None
@@ -207,19 +256,15 @@ class MeshCache(object):
         frame = self.face_frames[face]
         if frame is None:
             return None
-        su = sv = 0.0
+        normal = frame[2]
+        total = (0.0, 0.0, 0.0)
         for c in range(self.face_start[face], self.face_start[face + 1]):
-            uv = self.corner_uv(c)
-            if uv is not None:
-                su += uv[0]
-                sv += uv[1]
-        l = math.hypot(su, sv)
-        if l <= 1e-6:
-            return None
-        world = frames.uv_to_world((su / l, sv / l), frame)
+            d = self.corner_world_dir(c)
+            if d is not None:
+                total = frames.add(total, d)
+        world = frames.normalize(frames.project_on_plane(total, normal))
         if world is None:
             return None
-        normal = frame[2]
         size = self.arrow_length
         base = frames.add(self.face_centers[face], frames.scale(normal, size * 0.05))
         base = frames.sub(base, frames.scale(world, size * 0.5))

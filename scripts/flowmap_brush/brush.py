@@ -456,19 +456,31 @@ def _dab(cache, center, face, ray_dir, direction):
             target = targets.get(v) if smooth else direction
             if target is None or w <= 0.0:
                 continue
-            for c in cache.vert_corners[v]:
-                frame = cache.face_frames[cache.corner_face[c]]
+            # Blend once per vertex in world space, so the UV islands meeting at a
+            # seam vertex all end up with the same surface direction.
+            old = (0.0, 0.0, 0.0)
+            for group in cache.vert_groups[v]:
+                frame = cache.group_frames[group]
+                uv = cache.group_uv(group)
+                if frame is not None and uv is not None:
+                    world = frames.uv_to_world(uv, frame)
+                    if world is not None:
+                        old = frames.add(old, world)
+            new_world = frames.blend(frames.normalize(old), target, w)
+            for group in cache.vert_groups[v]:
+                frame = cache.group_frames[group]
                 if frame is None:
                     continue
-                uv = frames.world_to_uv(target, frame)
-                if uv is None:
+                new = frames.world_to_uv(new_world, frame)
+                if new is None:
                     continue
-                new = frames.blend(cache.corner_uv(c), uv, w)
+                # Every corner in the group gets the same color (no edge steps).
                 r, g = frames.encode(new, cache.flip)
-                _remember(cache, c)
-                color = cache.colors[c]
-                color[0], color[1] = r, g
-                changed.append(c)
+                for c in cache.group_corners[group]:
+                    _remember(cache, c)
+                    color = cache.colors[c]
+                    color[0], color[1] = r, g
+                    changed.append(c)
     else:
         averages = {}
         if smooth:
@@ -478,8 +490,9 @@ def _dab(cache, center, face, ray_dir, direction):
         for v, w in weighted:
             if w <= 0.0:
                 continue
-            for c in cache.vert_corners[v]:
-                b = cache.colors[c][2]
+            for group in cache.vert_groups[v]:
+                corners = cache.group_corners[group]
+                b = sum(cache.colors[c][2] for c in corners) / len(corners)
                 if smooth:
                     target = averages.get(v)
                     if target is None:
@@ -490,9 +503,11 @@ def _dab(cache, center, face, ray_dir, direction):
                 else:
                     sign = -1.0 if _stroke["invert"] else 1.0
                     b = b + sign * settings["length_flow"] * w
-                _remember(cache, c)
-                cache.colors[c][2] = frames.clamp01(b)
-                changed.append(c)
+                b = frames.clamp01(b)
+                for c in corners:
+                    _remember(cache, c)
+                    cache.colors[c][2] = b
+                    changed.append(c)
 
     if changed:
         cache.write_corners(changed)

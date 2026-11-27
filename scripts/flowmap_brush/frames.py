@@ -104,6 +104,35 @@ def face_frame(points, uvs):
     return scale(t_sum, 1.0 / weight), scale(b_sum, 1.0 / weight), n
 
 
+def average_frames(frame_list, weights=None):
+    """Weighted average (T, B, N) of several face frames, or None.
+
+    Used to give every corner around a vertex (within one UV island) the same
+    frame, so one surface direction encodes to one color and edges blend smoothly.
+    """
+    t_sum = (0.0, 0.0, 0.0)
+    b_sum = (0.0, 0.0, 0.0)
+    n_sum = (0.0, 0.0, 0.0)
+    total = 0.0
+    for i, frame in enumerate(frame_list):
+        if frame is None:
+            continue
+        w = 1.0 if weights is None else weights[i]
+        if w <= 0.0:
+            continue
+        t, b, n = frame
+        t_sum = add(t_sum, scale(t, w))
+        b_sum = add(b_sum, scale(b, w))
+        n_sum = add(n_sum, scale(n, w))
+        total += w
+    if total <= EPS:
+        return None
+    n = normalize(n_sum)
+    if n is None:
+        return None
+    return scale(t_sum, 1.0 / total), scale(b_sum, 1.0 / total), n
+
+
 def project_on_plane(direction, normal):
     return sub(direction, scale(normal, dot(direction, normal)))
 
@@ -160,20 +189,22 @@ def decode(r, g, flip_green=False, tolerance=NEUTRAL_TOLERANCE):
 
 
 def blend(old, new, weight):
-    """Turn unit 2D direction `old` toward `new` by `weight` (0..1); result is unit length."""
+    """Turn unit direction `old` toward `new` by `weight` (0..1); result is unit length.
+
+    Works for 2D (uv) and 3D (world) tuples.
+    """
     if new is None:
         return old
     if old is None or weight >= 1.0:
         return new
     if weight <= 0.0:
         return old
-    x = old[0] * (1.0 - weight) + new[0] * weight
-    y = old[1] * (1.0 - weight) + new[1] * weight
-    l = math.hypot(x, y)
+    mixed = tuple(o * (1.0 - weight) + n * weight for o, n in zip(old, new))
+    l = math.sqrt(sum(x * x for x in mixed))
     if l <= 1e-9:
         # Exactly opposite at half strength: no defined midpoint, keep the stronger side.
         return new if weight >= 0.5 else old
-    return x / l, y / l
+    return tuple(x / l for x in mixed)
 
 
 def falloff(t, mode="smooth"):

@@ -11,7 +11,7 @@ Comb fur direction and paint fur length straight into a mesh's vertex colors, fo
 | Blue | Fur length | 0–1 |
 | Alpha | unused | 1 |
 
-Directions are in each face's **UV tangent space** (U = right, V = up in the UV editor), the same encoding as the Warpflow Blender add-on. Colors live in a **per face-vertex** color set named `furFlow`, so corners on either side of a UV seam each get their own correct direction.
+Directions are in the mesh's **UV tangent space** (U = right, V = up in the UV editor), the same encoding as the Warpflow Blender add-on. Colors live in a **per face-vertex** color set named `furFlow`, so corners on either side of a UV seam each get their own correct direction. Everywhere else, all corners of a vertex share one tangent frame (averaged from the faces around it, like the smoothed tangents a shader uses) and one color, so directions blend smoothly across edges.
 
 Decode in the shader: `dir = normalize(rg * 2 - 1)`. `rg = (0.5, 0.5)` means "no direction". Treat the colors as linear data.
 

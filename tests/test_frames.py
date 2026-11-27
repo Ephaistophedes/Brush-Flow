@@ -52,6 +52,16 @@ class FrameTests(unittest.TestCase):
         self.assertIsNone(frames.face_frame(QUAD, [(0, 0)] * 4))
         self.assertIsNone(frames.face_frame(QUAD, None))
 
+    def test_average_frames(self):
+        a = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+        b = ((0.0, 1.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+        avg = frames.average_frames([a, b, None])
+        self.assertTrue(close(avg[0], (0.5, 0.5, 0.0)))
+        self.assertTrue(close(avg[2], (0.0, 0.0, 1.0)))
+        self.assertIsNone(frames.average_frames([None]))
+        # One shared frame -> one direction encodes to one uv for every corner.
+        self.assertTrue(close(frames.world_to_uv((1, 1, 0), avg), (1, 0)))
+
 
 class EncodingTests(unittest.TestCase):
     def test_encode_decode(self):
