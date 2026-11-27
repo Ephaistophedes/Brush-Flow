@@ -85,5 +85,76 @@ class NoiseTests(unittest.TestCase):
         self.assertIsNone(fn.bake({}, 8, lambda f: False))
 
 
+def strands_params():
+    p = fn.default_params()
+    p.update(L1Type=fn.STRANDS, L1Scale=40, L2Type=fn.OFF, L3Type=fn.OFF, LengthVariation=0.8)
+    return p
+
+
+class DensityTests(unittest.TestCase):
+    SIZE = 64
+
+    def _full(self, value):
+        return [[value] * self.SIZE for _ in range(self.SIZE)]
+
+    def test_density_one_changes_nothing(self):
+        p = all_types_params()
+        self.assertEqual(fn.bake(p, self.SIZE), fn.bake(p, self.SIZE, density=self._full(1.0)))
+
+    def test_density_zero_is_bare(self):
+        rows = fn.bake(all_types_params(), self.SIZE, density=self._full(0.0))
+        self.assertTrue(all(x == 0.0 for row in rows for x in row))
+
+    def test_half_density_drops_about_half_the_strands(self):
+        pattern = fn.Pattern(strands_params())
+        n = 40
+        kept = 0
+        short_dropped = long_dropped = short_total = long_total = 0
+        for cy in range(n):
+            for cx in range(n):
+                # One seed per strand cell, sampled at the cell's own jittered point.
+                _jx, _jy, seed = pattern.layers[0]._get(0, n, cx, cy)
+                keep = fn.apply_density(1.0, seed, True, 0.5) > 0.0
+                kept += keep
+                if seed < 0.5:
+                    long_total += 1
+                    long_dropped += not keep
+                else:
+                    short_total += 1
+                    short_dropped += not keep
+        fraction = kept / float(n * n)
+        self.assertTrue(0.4 <= fraction <= 0.6, fraction)
+        # Thinning must not just remove the short strands (Length Variation uses the seed).
+        self.assertLess(abs(short_dropped / float(short_total) - long_dropped / float(long_total)), 0.1)
+
+    def test_kept_strands_keep_their_height(self):
+        pattern = fn.Pattern(strands_params())
+        for i in range(300):
+            u, v = i * 0.0137 % 1.0, i * 0.0291 % 1.0
+            h, s = pattern.evaluate(u, v)
+            out = fn.apply_density(h, s, pattern.has_strands, 0.5)
+            self.assertIn(out, (0.0, h))
+
+    def test_lower_density_keeps_a_subset(self):
+        for i in range(500):
+            seed = fn.to_unit(fn.pcg2d(i, 7)[0])
+            if fn.apply_density(1.0, seed, True, 0.3) > 0.0:
+                self.assertGreater(fn.apply_density(1.0, seed, True, 0.7), 0.0)
+
+    def test_no_strands_scales_height(self):
+        p = fn.default_params()
+        p.update(L1Type=fn.FRACTAL, L2Type=fn.OFF, L3Type=fn.OFF)
+        pattern = fn.Pattern(p)
+        self.assertFalse(pattern.has_strands)
+        h, s = pattern.evaluate(0.3, 0.6)
+        self.assertAlmostEqual(fn.apply_density(h, s, False, 0.25), h * 0.25)
+
+    def test_rank_is_float32_exact(self):
+        # strandSeed has 24 bits; seed * 256 keeps every bit, so GLSL and Python agree.
+        s = fn.to_unit(0xDEADBEEF)
+        r = fn.strand_rank(s)
+        self.assertEqual(r * 65536.0, float(int(r * 65536.0)))
+
+
 if __name__ == "__main__":
     unittest.main()

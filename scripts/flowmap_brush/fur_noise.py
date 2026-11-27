@@ -9,6 +9,8 @@ The pattern is a "height" in 0..1 per UV point. In the shader a fur shell at hei
 (0 = skin, 1 = tip) keeps a pixel only where the pattern is >= h, so the value is
 the strand length there.
 
+Painted density (the furDensity color set) thins the strands out: apply_density().
+
 Hashing uses 32-bit integer math (pcg2d), which gives bit-identical results in GLSL
 and Python. Every layer tiles over UV 0..1: scales are rounded to whole numbers and
 cell coordinates wrap.
@@ -242,6 +244,7 @@ class Pattern(object):
         strand = dict((k, merged[k]) for k in STRAND_DEFAULTS)
         self.layers = [_Layer(i, merged, strand) for i in range(NUM_LAYERS)
                        if int(merged["L%dType" % (i + 1)]) != OFF]
+        self.has_strands = any(layer.type == STRANDS for layer in self.layers)
 
     def evaluate(self, u, v):
         """(height 0..1, strand seed 0..1) at UV (u, v)."""
@@ -255,12 +258,31 @@ class Pattern(object):
         return min(1.0, max(0.0, acc)), strand_seed
 
 
+def strand_rank(strand_seed):
+    """0..1 rank used to thin strands: the low 16 bits of the seed, so it is unrelated
+    to Length Variation (which uses the seed itself). Exact in float32, like GLSL's
+    fract(strandSeed * 256.0)."""
+    x = strand_seed * 256.0
+    return x - math.floor(x)
+
+
+def apply_density(height, strand_seed, has_strands, density):
+    """Height after painted density: strands with rank >= density are dropped; with no
+    Strands layer the height is scaled instead. Mirrors applyDensity() in the shader."""
+    density = min(1.0, max(0.0, density))
+    if not has_strands:
+        return height * density
+    return height if strand_rank(strand_seed) < density else 0.0
+
+
 # ------------------------------------------------------------------ baking
 
 
-def bake(params, size, progress=None):
-    """Rows (top row = V 1) of height values for a size x size tileable texture.
+def bake(params, size, progress=None, density=None):
+    """Rows (top row = V 1) of height values for a size x size texture.
 
+    `density`, if given, is rows of 0..1 in the same layout (see uv_raster.py); it thins
+    the strands like the shader does, and the result no longer tiles.
     `progress(fraction)` is called after each row; return False from it to cancel
     (bake then returns None).
     """
@@ -269,7 +291,14 @@ def bake(params, size, progress=None):
     inv = 1.0 / size
     for row in range(size):
         v = 1.0 - (row + 0.5) * inv  # images store the top row first; V runs up
-        values = [pattern.evaluate((col + 0.5) * inv, v)[0] for col in range(size)]
+        if density is None:
+            values = [pattern.evaluate((col + 0.5) * inv, v)[0] for col in range(size)]
+        else:
+            drow = density[row]
+            values = []
+            for col in range(size):
+                height, seed = pattern.evaluate((col + 0.5) * inv, v)
+                values.append(apply_density(height, seed, pattern.has_strands, drow[col]))
         rows.append(values)
         if progress is not None and progress((row + 1.0) / size) is False:
             return None

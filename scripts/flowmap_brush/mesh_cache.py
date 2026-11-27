@@ -1,7 +1,8 @@
 """One-time read of a mesh for painting: points, corners, UV frames, adjacency, colors.
 
 Colors are per face-vertex ("corner") in the `furFlow` color set, indexed in the same
-order Maya uses for MFnMesh.getVertices(): face by face, corner by corner.
+order Maya uses for MFnMesh.getVertices(): face by face, corner by corner. Painted fur
+density lives in a second set, `furDensity`, stored as grey (r = g = b = density).
 Plain Python lists only (Maya 2022 has no bundled numpy).
 """
 
@@ -12,8 +13,10 @@ import maya.api.OpenMaya as om
 from . import frames
 
 COLOR_SET = "furFlow"
+DENSITY_SET = "furDensity"
 FLIP_ATTR = "furFlowFlipGreen"
 UNSET_COLOR = (0.5, 0.5, 1.0, 1.0)
+UNSET_DENSITY = (1.0, 1.0, 1.0, 1.0)
 MAX_ARROWS = 1500
 
 
@@ -28,12 +31,14 @@ def matrix_key(dag):
     return tuple(round(m.getElement(r, c), 9) for r in range(4) for c in range(4))
 
 
-def write_face_vertex_colors(shape, faces, verts, colors):
-    """Write RGBA colors to (face, vertex) corners of the furFlow set on `shape`."""
+def write_face_vertex_colors(shape, faces, verts, colors, color_set=COLOR_SET):
+    """Write RGBA colors to (face, vertex) corners of `color_set` on `shape`."""
     fn = om.MFnMesh(dag_path(shape))
-    if COLOR_SET not in fn.getColorSetNames():
+    if color_set not in fn.getColorSetNames():
         return False
-    fn.setCurrentColorSetName(COLOR_SET)
+    # setFaceVertexColors writes to the current set; put the displayed one back after.
+    shown = fn.currentColorSetName()
+    fn.setCurrentColorSetName(color_set)
     count = len(faces)
     color_array = om.MColorArray()
     color_array.setLength(count)
@@ -47,6 +52,8 @@ def write_face_vertex_colors(shape, faces, verts, colors):
         face_array[i] = faces[i]
         vert_array[i] = verts[i]
     fn.setFaceVertexColors(color_array, face_array, vert_array)
+    if shown and shown != color_set and shown in fn.getColorSetNames():
+        fn.setCurrentColorSetName(shown)
     # Without this, Viewport 2.0 keeps showing stale vertex colors.
     fn.updateSurface()
     return True
@@ -171,12 +178,17 @@ class MeshCache(object):
         self.inverse_matrix = self.dag.inclusiveMatrixInverse()
         self._intersector = None
         self.colors = []
+        self.density_colors = []
         self.read_colors()
 
     # ------------------------------------------------------------------ state
 
-    def has_color_set(self):
-        return COLOR_SET in om.MFnMesh(self.dag).getColorSetNames()
+    def has_color_set(self, color_set=COLOR_SET):
+        return color_set in om.MFnMesh(self.dag).getColorSetNames()
+
+    def colors_for(self, color_set):
+        """The cached per-corner RGBA list of `color_set`."""
+        return self.density_colors if color_set == DENSITY_SET else self.colors
 
     def is_stale(self):
         try:
@@ -186,23 +198,28 @@ class MeshCache(object):
         except Exception:
             return True
 
-    def read_colors(self):
-        if not self.has_color_set():
-            self.colors = [list(UNSET_COLOR) for _ in range(self.num_corners)]
-            return
-        array = om.MFnMesh(self.dag).getFaceVertexColors(COLOR_SET, om.MColor(UNSET_COLOR))
-        self.colors = [[c.r, c.g, c.b, c.a] for c in array]
-        if len(self.colors) != self.num_corners:
-            self.colors = [list(UNSET_COLOR) for _ in range(self.num_corners)]
+    def _read_set(self, color_set, unset):
+        if not self.has_color_set(color_set):
+            return [list(unset) for _ in range(self.num_corners)]
+        array = om.MFnMesh(self.dag).getFaceVertexColors(color_set, om.MColor(unset))
+        colors = [[c.r, c.g, c.b, c.a] for c in array]
+        if len(colors) != self.num_corners:
+            return [list(unset) for _ in range(self.num_corners)]
+        return colors
 
-    def write_corners(self, corners):
-        """Push the cached colors of `corners` to the mesh."""
+    def read_colors(self):
+        self.colors = self._read_set(COLOR_SET, UNSET_COLOR)
+        self.density_colors = self._read_set(DENSITY_SET, UNSET_DENSITY)
+
+    def write_corners(self, corners, color_set=COLOR_SET):
+        """Push the cached colors of `corners` in `color_set` to the mesh."""
         if not corners:
             return
+        colors = self.colors_for(color_set)
         write_face_vertex_colors(self.shape,
                                  [self.corner_face[c] for c in corners],
                                  [self.corner_vert[c] for c in corners],
-                                 [self.colors[c] for c in corners])
+                                 [colors[c] for c in corners], color_set)
 
     # ------------------------------------------------------------ queries
 

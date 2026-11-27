@@ -1,0 +1,67 @@
+"""Draw per-corner density into a UV-space image, for baking density into the fur PNG.
+
+Each triangle is (uv0, uv1, uv2, d0, d1, d2) with UVs in Maya's convention (V up).
+Pixels covered by a triangle get its barycentric-blended density; pixels no triangle
+covers stay 1.0 (full fur). UVs outside 0..1 wrap into the tile, so a triangle in
+the UDIM-style 1..2 range lands on the same image. Where triangles overlap, the
+last one drawn wins.
+
+Plain Python, no Maya imports, so it can be tested on its own.
+"""
+
+import math
+
+
+def rasterize_density(triangles, size, progress=None):
+    """Rows (top row = V 1, like fur_noise.bake) of 0..1 density.
+
+    `progress(fraction)` is called every so often; return False to cancel (returns None).
+    Returns (rows, overlapped) where `overlapped` counts pixels drawn more than once.
+    """
+    rows = [[1.0] * size for _ in range(size)]
+    drawn = [bytearray(size) for _ in range(size)]
+    overlapped = 0
+    total = len(triangles)
+    step = max(1, total // 100)
+    for index, tri in enumerate(triangles):
+        overlapped += _draw(rows, drawn, size, tri)
+        if progress is not None and index % step == 0:
+            if progress(float(index) / max(1, total)) is False:
+                return None
+    return rows, overlapped
+
+
+def _draw(rows, drawn, size, tri):
+    (u0, v0), (u1, v1), (u2, v2), d0, d1, d2 = tri
+    # Pixel space: x = u * size, y = (1 - v) * size (top row first).
+    x0, y0 = u0 * size, (1.0 - v0) * size
+    x1, y1 = u1 * size, (1.0 - v1) * size
+    x2, y2 = u2 * size, (1.0 - v2) * size
+    area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+    if abs(area) < 1e-12:
+        return 0
+    inv_area = 1.0 / area
+    min_x = int(math.floor(min(x0, x1, x2)))
+    max_x = int(math.ceil(max(x0, x1, x2)))
+    min_y = int(math.floor(min(y0, y1, y2)))
+    max_y = int(math.ceil(max(y0, y1, y2)))
+    overlapped = 0
+    eps = -1e-9
+    for py in range(min_y, max_y):
+        cy = py + 0.5
+        row = rows[py % size]
+        mark = drawn[py % size]
+        for px in range(min_x, max_x):
+            cx = px + 0.5
+            # Barycentric weights of the pixel center.
+            w0 = ((x1 - cx) * (y2 - cy) - (x2 - cx) * (y1 - cy)) * inv_area
+            w1 = ((x2 - cx) * (y0 - cy) - (x0 - cx) * (y2 - cy)) * inv_area
+            w2 = 1.0 - w0 - w1
+            if w0 < eps or w1 < eps or w2 < eps:
+                continue
+            col = px % size
+            if mark[col]:
+                overlapped += 1
+            mark[col] = 1
+            row[col] = min(1.0, max(0.0, w0 * d0 + w1 * d1 + w2 * d2))
+    return overlapped

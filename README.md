@@ -18,11 +18,12 @@ Works in **Maya 2022 and 2023**. Nothing else to install.
 4. [Comb the fur](#4-comb-the-fur)
 5. [Smooth](#5-smooth)
 6. [Paint fur length](#6-paint-fur-length)
-7. [The rest of the brush window](#7-the-rest-of-the-brush-window)
-8. [Fur material settings](#8-fur-material-settings)
-9. [Debug views](#9-debug-views)
-10. [Bake the fur pattern to an image](#10-bake-the-fur-pattern-to-an-image)
-11. [Tips and troubleshooting](#11-tips-and-troubleshooting)
+7. [Paint fur density](#7-paint-fur-density)
+8. [The rest of the brush window](#8-the-rest-of-the-brush-window)
+9. [Fur material settings](#9-fur-material-settings)
+10. [Debug views](#10-debug-views)
+11. [Bake the fur pattern to an image](#11-bake-the-fur-pattern-to-an-image)
+12. [Tips and troubleshooting](#12-tips-and-troubleshooting)
 
 ---
 
@@ -135,7 +136,7 @@ Hold **Shift** and drag to smooth. It evens out messy or jagged directions where
 
 ![Shift + drag smooths](docs/images/smooth.gif)
 
-In Length mode, Shift + drag smooths the lengths instead.
+In Length mode, Shift + drag smooths the lengths instead. In Density mode it smooths the density.
 
 ---
 
@@ -169,7 +170,31 @@ Combing never changes length, and painting length never changes the direction.
 
 ---
 
-## 7. The rest of the brush window
+## 7. Paint fur density
+
+Density decides **how many hairs grow** in a spot. Length makes every hair shorter; density removes hairs, so the ones that stay keep their full length. Use it for thin fur on the belly, sparse patches, or bald spots.
+
+Set **Mode** to **Density**. The model turns grey: white = every hair, black = no hair. Your first stroke gets the model ready by itself.
+
+It paints just like length: **Replace** sets the density to **Value** (0 = bare skin, 0.5 = about half the hairs, 1 = all of them). **Add** and **Subtract** grow or thin it by **Flow**, and **Ctrl** flips them. **Shift** smooths, and **Ctrl + Z** undoes a whole stroke.
+
+**Default density** is what a model starts with. **Reset density...** sets the whole model back to it, after asking first.
+
+**To see density on the fur**, tell the fur material where to find it (once per model):
+
+1. Open the fur material's settings (**Ctrl + A**, **GLSLShader** tab).
+2. Under **Surface Data**, **right-click** the box next to **Color1** and choose **furDensity**.
+3. Tick **Density > Use Density Map**.
+
+> **Leave Use Density Map off** until Color1 is set, or the fur can disappear.
+
+Density thins out **Strands** hairs. If none of your noise layers are set to Strands, there are no single hairs to remove, so density fades the fur's height instead.
+
+Combing and length never change density, and painting density never changes them.
+
+---
+
+## 8. The rest of the brush window
 
 ![The brush window](docs/images/window.png)
 
@@ -181,13 +206,13 @@ Combing never changes length, and painting length never changes the direction.
 | **Flip green** | Only needed if a game engine or renderer shows your fur pointing the wrong way up or down. Ticking it flips the whole model; the fur in Maya stays the same. Leave it off otherwise. |
 | **Show direction arrows** | Draws arrows on the model showing which way the fur points. |
 | **Create color set** | Gets the model ready for painting. You can skip it: your first stroke does it for you. |
-| **Reset color set...** | Wipes all combing and length on the selected model, after asking first. |
+| **Reset color set...** | Wipes all combing and length on the selected model, after asking first. Density is kept (it has its own **Reset density...**). |
 
 ![Reset asks first](docs/images/reset-dialog.png)
 
 ---
 
-## 8. Fur material settings
+## 9. Fur material settings
 
 Select the model and open the Attribute Editor (**Ctrl + A**), then click the **GLSLShader** tab. All the fur settings are there. Drag any slider and the fur updates right away.
 
@@ -266,7 +291,7 @@ Ideas: for **clumps**, set Layer 3 to **Cells** on **Multiply** with a low Scale
 
 ---
 
-## 9. Debug views
+## 10. Debug views
 
 At the bottom of the fur settings, **Debug > View** switches what the model shows:
 
@@ -274,11 +299,11 @@ At the bottom of the fur settings, **Debug > View** switches what the model show
 | --- | --- |
 | ![Vertex Color view](docs/images/debug_vertex.png) | ![Noise Pattern view](docs/images/debug_noise.png) |
 
-In Noise Pattern, white = full-length fur and black = bare skin. Set it back to **Fur** when you're done.
+In Noise Pattern, white = full-length fur and black = bare skin. Painted density shows up here too when **Use Density Map** is on. **Density** shows just the density you painted (white = every hair). Set it back to **Fur** when you're done.
 
 ---
 
-## 10. Bake the fur pattern to an image
+## 11. Bake the fur pattern to an image
 
 To use the fur pattern somewhere else (another renderer, a game engine), save it as an image:
 
@@ -295,9 +320,11 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 
 ![A baked noise image](docs/images/baked_noise.png)
 
+**Bake density** adds your painted density to the image: tick it and pick the painted model in **Mesh**. The image then fits that model's UVs only and doesn't tile any more. If the model has overlapping UVs, Maya warns you, and where they overlap one of the faces wins.
+
 ---
 
-## 11. Tips and troubleshooting
+## 12. Tips and troubleshooting
 
 - **The model is grey, no fur.** Press **6** in the viewport.
 - **I see the fur pattern but nothing sticks out.** Your model is big compared to the fur. Fur Length is in scene units, so on a large model the default 0.15 is too short to see. Type a bigger **Fur Length** (try about 5% of the model's size, e.g. 3 for a sphere 60 units across).
@@ -313,9 +340,10 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 <summary>For technical readers</summary>
 
 - Colors live in a per face-vertex color set named `furFlow`. Red and green hold the hair direction in UV tangent space (`du * 0.5 + 0.5`, `dv * 0.5 + 0.5`, green = +V up, or −V with Flip green). Blue holds the length (0–1). Decode with `dir = normalize(rg * 2 - 1)` and treat the values as linear.
+- Density lives in a second per face-vertex set, `furDensity`, stored as grey (r = g = b = density, 0–1). The shader reads it on `COLOR1`. A strand is dropped where `fract(strandSeed * 256) >= density`. Using the seed's low bits keeps thinning independent of Length Variation. With no Strands layer, height is multiplied by density instead.
 - The fur material is `shaders/furFlowShell.ogsfx`, generated by `tools/make_fur_shader.py` (one pass per shell, up to 32). After regenerating, click the Reload icon next to Shader File; Maya caches shaders by path.
-- The bake uses the same integer hash as the shader (`scripts/flowmap_brush/fur_noise.py`), so they match pixel for pixel. From a script: `from flowmap_brush import fur_bake; fur_bake.bake_node("GLSLShader1", "C:/tmp/noise.png", 1024, bits=16)`.
+- The bake uses the same integer hash as the shader (`scripts/flowmap_brush/fur_noise.py`), so they match pixel for pixel. From a script: `from flowmap_brush import fur_bake; fur_bake.bake_node("GLSLShader1", "C:/tmp/noise.png", 1024, bits=16)`. Add `density_mesh="|pSphere1|pSphereShape1"` to bake that mesh's density (UVs drawn by `uv_raster.py`, faces fan-triangulated).
 - `install.mel` runs `tools/install.py`, which writes `Documents/maya/modules/flowmapBrush.mod` pointing at this folder and turns on Auto load.
-- Tests: `python tests/test_frames.py` and `python tests/test_fur_noise.py`.
+- Tests: `python tests/test_frames.py`, `python tests/test_fur_noise.py` and `python tests/test_uv_raster.py`.
 - Not tried yet: painting on skinned meshes.
 </details>

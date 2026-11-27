@@ -3,8 +3,10 @@
 Comb  (LMB):        corners under the brush turn toward the stroke direction.
 Length (LMB):       B goes up (Add), down (Subtract) or toward a value (Replace);
                     Ctrl flips Add and Subtract.
+Density (LMB):      like Length, but paints the separate furDensity color set
+                    (1 = every strand, 0 = bare skin).
 B + LMB drag:       left/right changes the brush radius.
-Shift + LMB:        smooth directions (Comb mode) or lengths (Length mode).
+Shift + LMB:        smooth directions (Comb mode), lengths or densities.
 Symmetry X/Y/Z:     every dab is repeated on the other side of the mesh's own axis.
 
 During a drag colors are written straight to the mesh. On release one undoable
@@ -18,7 +20,7 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaUI as omui
 
 from . import frames
-from .mesh_cache import COLOR_SET, FLIP_ATTR, MeshCache
+from .mesh_cache import COLOR_SET, DENSITY_SET, FLIP_ATTR, MeshCache
 
 CONTEXT_NAME = "flowmapBrushCtx"
 DISPLAY_TYPE = "flowmapBrushDisplay"
@@ -27,7 +29,7 @@ STEP_PIXELS = 4.0
 DAB_SPACING = 0.1      # fraction of the radius the brush moves between dabs
 
 settings = {
-    "mode": "comb",            # "comb" or "length"
+    "mode": "comb",            # "comb", "length" or "density"
     "radius": 1.0,             # world units
     "strength": 0.5,
     "falloff": "smooth",       # "smooth", "linear", "constant"
@@ -35,6 +37,10 @@ settings = {
     "length_value": 1.0,
     "length_flow": 0.1,
     "default_length": 1.0,
+    "density_op": "replace",   # "add", "subtract" or "replace"
+    "density_value": 0.5,
+    "density_flow": 0.1,
+    "default_density": 1.0,
     "front_only": True,
     "show_arrows": True,
     "symmetry": "off",         # "off", "x", "y", "z" (the mesh's own axes)
@@ -90,8 +96,13 @@ def get_flip(shape):
     return False
 
 
-def has_color_set(shape):
-    return COLOR_SET in (cmds.polyColorSet(shape, query=True, allColorSets=True) or [])
+def has_color_set(shape, color_set=COLOR_SET):
+    return color_set in (cmds.polyColorSet(shape, query=True, allColorSets=True) or [])
+
+
+def painted_set():
+    """The color set the current mode paints."""
+    return DENSITY_SET if settings["mode"] == "density" else COLOR_SET
 
 
 def _warn_history(shape):
@@ -105,15 +116,28 @@ def _warn_history(shape):
 
 
 def _show_colors(shape):
-    cmds.polyColorSet(shape, currentColorSet=True, colorSet=COLOR_SET)
+    """Display the set the current mode paints (furFlow if furDensity is missing)."""
+    color_set = painted_set()
+    if not has_color_set(shape, color_set):
+        color_set = COLOR_SET
+    if has_color_set(shape, color_set):
+        cmds.polyColorSet(shape, currentColorSet=True, colorSet=color_set)
     cmds.setAttr(shape + ".displayColors", True)
 
 
-def fill_all(shape, color):
-    """Set every corner to `color` as one undoable step."""
+def show_painted_set(shape):
+    """Called when the mode changes, so the viewport shows what is being painted."""
+    if shape and (has_color_set(shape) or has_color_set(shape, DENSITY_SET)):
+        _show_colors(shape)
+        refresh_view()
+
+
+def fill_all(shape, color, color_set=COLOR_SET):
+    """Set every corner of `color_set` to `color` as one undoable step."""
     cache = get_cache(shape)
+    colors = cache.colors_for(color_set)
     corners = list(range(cache.num_corners))
-    commit(cache, corners, [list(cache.colors[c]) for c in corners], [list(color) for _ in corners])
+    commit(cache, corners, [list(colors[c]) for c in corners], [list(color) for _ in corners], color_set)
 
 
 def ensure_color_set(shape):
@@ -137,6 +161,35 @@ def ensure_color_set(shape):
 def reset_color_set(shape):
     ensure_color_set(shape)
     fill_all(shape, (0.5, 0.5, settings["default_length"], 1.0))
+    refresh_view()
+
+
+def _density_color(value):
+    value = frames.clamp01(value)
+    return (value, value, value, 1.0)
+
+
+def ensure_density_set(shape):
+    """Create the furDensity set (filled with the default density) if it is missing."""
+    if has_color_set(shape, DENSITY_SET):
+        _show_colors(shape)
+        return
+    _warn_history(shape)
+    cmds.undoInfo(openChunk=True, chunkName="Create furDensity color set")
+    try:
+        cmds.polyColorSet(shape, create=True, colorSet=DENSITY_SET, representation="RGBA", clamped=True)
+        _show_colors(shape)
+        if _cache is not None and _cache.shape == shape:
+            _cache.read_colors()
+        fill_all(shape, _density_color(settings["default_density"]), DENSITY_SET)
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    om.MGlobal.displayInfo("Flowmap Brush: created color set '%s' on %s." % (DENSITY_SET, shape))
+
+
+def reset_density_set(shape):
+    ensure_density_set(shape)
+    fill_all(shape, _density_color(settings["default_density"]), DENSITY_SET)
     refresh_view()
 
 
@@ -164,11 +217,12 @@ def set_flip(shape, value):
 
 # ---------------------------------------------------------------- undo plumbing
 
-def commit(cache, corners, before, after):
+def commit(cache, corners, before, after, color_set=COLOR_SET):
     """Record a change through the undoable command (which also applies `after`)."""
     global _pending
     _pending = {
         "shape": cache.shape,
+        "color_set": color_set,
         "corners": list(corners),
         "faces": [cache.corner_face[c] for c in corners],
         "verts": [cache.corner_vert[c] for c in corners],
@@ -190,15 +244,19 @@ def apply_record(data, key):
         return
     from .mesh_cache import write_face_vertex_colors
     colors = data[key]
+    color_set = data.get("color_set", COLOR_SET)
     if not cmds.objExists(data["shape"]):
         return
-    write_face_vertex_colors(data["shape"], data["faces"], data["verts"], colors)
-    if _cache is not None and _cache.shape == data["shape"] and len(_cache.colors) > max(data["corners"] or [0]):
-        touched_faces = set()
-        for corner, color in zip(data["corners"], colors):
-            _cache.colors[corner] = list(color)
-            touched_faces.add(_cache.corner_face[corner])
-        update_arrows(touched_faces)
+    write_face_vertex_colors(data["shape"], data["faces"], data["verts"], colors, color_set)
+    if _cache is not None and _cache.shape == data["shape"]:
+        cached = _cache.colors_for(color_set)
+        if len(cached) > max(data["corners"] or [0]):
+            touched_faces = set()
+            for corner, color in zip(data["corners"], colors):
+                cached[corner] = list(color)
+                touched_faces.add(_cache.corner_face[corner])
+            if color_set == COLOR_SET:
+                update_arrows(touched_faces)
     refresh_view()
 
 
@@ -324,6 +382,8 @@ def on_press(*_):
         om.MGlobal.displayWarning("Flowmap Brush: select a mesh to paint.")
         return
     ensure_color_set(shape)
+    if settings["mode"] == "density":
+        ensure_density_set(shape)
     cache = get_cache(shape)
     modifier = cmds.draggerContext(CONTEXT_NAME, query=True, modifier=True)
     x, y = cmds.draggerContext(CONTEXT_NAME, query=True, anchorPoint=True)[:2]
@@ -331,6 +391,7 @@ def on_press(*_):
         "cache": cache,
         "smooth": modifier == "shift",
         "invert": modifier == "ctrl",
+        "color_set": painted_set(),
         "before": {},
         "screen": (x, y),
         "last_hit": None,
@@ -372,9 +433,11 @@ def on_release(*_):
     draw["stroke"] = None
     if stroke and stroke["before"]:
         cache = stroke["cache"]
+        color_set = stroke["color_set"]
+        colors = cache.colors_for(color_set)
         corners = sorted(stroke["before"])
         commit(cache, corners, [stroke["before"][c] for c in corners],
-               [list(cache.colors[c]) for c in corners])
+               [list(colors[c]) for c in corners], color_set)
     refresh_view()
 
 
@@ -624,7 +687,7 @@ def _gather(cache, center, face, ray_dir):
 def _remember(cache, corner):
     before = _stroke["before"]
     if corner not in before:
-        before[corner] = list(cache.colors[corner])
+        before[corner] = list(cache.colors_for(_stroke["color_set"])[corner])
 
 
 def _dab(cache, dabs):
@@ -680,36 +743,53 @@ def _dab(cache, dabs):
                     color = cache.colors[c]
                     color[0], color[1] = r, g
                     changed.append(c)
+    elif settings["mode"] == "density":
+        # Grey: r = g = b = density, so Show Vertex Color reads it directly.
+        changed = _paint_scalar(cache, cache.density_colors, (0, 1, 2), weighted, smooth,
+                                settings["density_op"], settings["density_value"], settings["density_flow"])
     else:
-        averages = {}
-        if smooth:
-            for v, _w in weighted:
-                values = [cache.colors[c][2] for u in [v] + cache.neighbors[v] for c in cache.vert_corners[u]]
-                averages[v] = sum(values) / len(values) if values else None
-        for v, w in weighted:
-            if w <= 0.0:
-                continue
-            for group in cache.vert_groups[v]:
-                corners = cache.group_corners[group]
-                b = sum(cache.colors[c][2] for c in corners) / len(corners)
-                if smooth:
-                    target = averages.get(v)
-                    if target is None:
-                        continue
-                    b = b + (target - b) * w
-                elif settings["length_op"] == "replace":
-                    b = b + (settings["length_value"] - b) * w
-                else:
-                    sign = -1.0 if settings["length_op"] == "subtract" else 1.0
-                    if _stroke["invert"]:
-                        sign = -sign
-                    b = b + sign * settings["length_flow"] * w
-                b = frames.clamp01(b)
-                for c in corners:
-                    _remember(cache, c)
-                    cache.colors[c][2] = b
-                    changed.append(c)
+        changed = _paint_scalar(cache, cache.colors, (2,), weighted, smooth,
+                                settings["length_op"], settings["length_value"], settings["length_flow"])
 
     if changed:
-        cache.write_corners(changed)
-        update_arrows(set(cache.corner_face[c] for c in changed))
+        cache.write_corners(changed, _stroke["color_set"])
+        if _stroke["color_set"] == COLOR_SET:
+            update_arrows(set(cache.corner_face[c] for c in changed))
+
+
+def _paint_scalar(cache, colors, channels, weighted, smooth, op, value, flow):
+    """Length/Density painting: move channels[0] of each UV group toward a value
+    (Replace), up/down by `flow` (Add/Subtract, Ctrl flips) or toward the neighbor
+    average (Shift smooth), then write the result to every channel in `channels`."""
+    ch = channels[0]
+    changed = []
+    averages = {}
+    if smooth:
+        for v, _w in weighted:
+            values = [colors[c][ch] for u in [v] + cache.neighbors[v] for c in cache.vert_corners[u]]
+            averages[v] = sum(values) / len(values) if values else None
+    for v, w in weighted:
+        if w <= 0.0:
+            continue
+        for group in cache.vert_groups[v]:
+            corners = cache.group_corners[group]
+            b = sum(colors[c][ch] for c in corners) / len(corners)
+            if smooth:
+                target = averages.get(v)
+                if target is None:
+                    continue
+                b = b + (target - b) * w
+            elif op == "replace":
+                b = b + (value - b) * w
+            else:
+                sign = -1.0 if op == "subtract" else 1.0
+                if _stroke["invert"]:
+                    sign = -sign
+                b = b + sign * flow * w
+            b = frames.clamp01(b)
+            for c in corners:
+                _remember(cache, c)
+                for k in channels:
+                    colors[c][k] = b
+                changed.append(c)
+    return changed

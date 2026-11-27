@@ -78,6 +78,18 @@ def _reset(*_):
     _with_mesh(run)
 
 
+def _reset_density(*_):
+    def run(shape):
+        answer = cmds.confirmDialog(
+            title="Reset furDensity",
+            message="Set the density of every vertex to %.2f on %s?\n(Ctrl-Z undoes it.)"
+                    % (brush.settings["default_density"], shape.split("|")[-1]),
+            button=["Reset", "Cancel"], defaultButton="Cancel", cancelButton="Cancel", dismissString="Cancel")
+        if answer == "Reset":
+            brush.reset_density_set(shape)
+    _with_mesh(run)
+
+
 def _flip_changed(value):
     shape = brush.selected_mesh()
     if not shape:
@@ -100,6 +112,7 @@ def _sync_from_selection(*_):
 def _mode_changed(mode):
     _set("mode", mode)
     _update_enable()
+    brush.show_painted_set(brush.selected_mesh())
 
 
 def _brush_setting_changed(key):
@@ -114,11 +127,12 @@ def _brush_setting_changed(key):
 
 
 def _update_enable():
-    length = brush.settings["mode"] == "length"
-    cmds.frameLayout(_controls["length_frame"], edit=True, enable=length)
-    add = brush.settings["length_op"] in ("add", "subtract")
-    cmds.floatSliderGrp(_controls["flow"], edit=True, enable=add)
-    cmds.floatSliderGrp(_controls["value"], edit=True, enable=not add)
+    mode = brush.settings["mode"]
+    for prefix in ("length", "density"):
+        cmds.frameLayout(_controls[prefix + "_frame"], edit=True, enable=mode == prefix)
+        add = brush.settings[prefix + "_op"] in ("add", "subtract")
+        cmds.floatSliderGrp(_controls[prefix + "_flow"], edit=True, enable=add)
+        cmds.floatSliderGrp(_controls[prefix + "_value"], edit=True, enable=not add)
 
 
 # ---------------------------------------------------------------- window
@@ -133,12 +147,31 @@ def _slider(label, key, minimum, maximum, field_max=None, precision=3):
                                changeCommand=changed, dragCommand=changed)
 
 
+def _scalar_frame(prefix, label):
+    """Operation + Flow + Value controls for Length or Density. The Density frame is left
+    open so its reset controls can follow; the caller closes it."""
+    _controls[prefix + "_frame"] = cmds.frameLayout(label=label, collapsable=False, marginHeight=4)
+    ops = ["add", "subtract", "replace"]
+    op = brush.settings[prefix + "_op"]
+    key = prefix + "_op"
+    cmds.radioButtonGrp(label="Operation", numberOfRadioButtons=3,
+                        labelArray3=("Add", "Subtract", "Replace"),
+                        select=ops.index(op) + 1 if op in ops else 1, columnWidth4=(110, 60, 80, 80),
+                        onCommand1=lambda *_: (_set(key, "add"), _update_enable()),
+                        onCommand2=lambda *_: (_set(key, "subtract"), _update_enable()),
+                        onCommand3=lambda *_: (_set(key, "replace"), _update_enable()))
+    _controls[prefix + "_flow"] = _slider("Flow", prefix + "_flow", 0.0, 1.0)
+    _controls[prefix + "_value"] = _slider("Value", prefix + "_value", 0.0, 1.0)
+    if prefix == "length":
+        cmds.setParent("..")
+
+
 def show():
     _load_settings()
     _default_radius()
     if cmds.window(WINDOW, exists=True):
         cmds.deleteUI(WINDOW)
-    cmds.window(WINDOW, title="Flowmap Brush", widthHeight=(360, 550))
+    cmds.window(WINDOW, title="Flowmap Brush", widthHeight=(360, 680))
     cmds.columnLayout(adjustableColumn=True, rowSpacing=6, columnAttach=("both", 8))
 
     cmds.separator(style="none", height=4)
@@ -149,12 +182,15 @@ def show():
     cmds.text(label="B + drag left/right: brush size", align="left", font="smallPlainLabelFont")
 
     cmds.separator(height=8)
-    comb = brush.settings["mode"] == "comb"
-    cmds.radioButtonGrp(label="Mode", numberOfRadioButtons=2,
-                        labelArray2=("Comb (R/G)", "Length (B)"), select=1 if comb else 2,
-                        columnWidth3=(110, 100, 100),
+    modes = ["comb", "length", "density"]
+    mode = brush.settings["mode"]
+    cmds.radioButtonGrp(label="Mode", numberOfRadioButtons=3,
+                        labelArray3=("Comb (R/G)", "Length (B)", "Density"),
+                        select=modes.index(mode) + 1 if mode in modes else 1,
+                        columnWidth4=(110, 85, 80, 70),
                         onCommand1=lambda *_: _mode_changed("comb"),
-                        onCommand2=lambda *_: _mode_changed("length"))
+                        onCommand2=lambda *_: _mode_changed("length"),
+                        onCommand3=lambda *_: _mode_changed("density"))
     _controls["radius"] = _slider("Radius", "radius", 0.001, max(50.0, brush.settings["radius"]),
                                   field_max=100000.0, precision=4)
     _slider("Strength", "strength", 0.0, 1.0)
@@ -179,17 +215,10 @@ def show():
     cmds.checkBox(label="Front faces only", value=brush.settings["front_only"],
                   changeCommand=lambda v: _set("front_only", bool(v)))
 
-    _controls["length_frame"] = cmds.frameLayout(label="Length (B)", collapsable=False, marginHeight=4)
-    ops = ["add", "subtract", "replace"]
-    op = brush.settings["length_op"]
-    cmds.radioButtonGrp(label="Operation", numberOfRadioButtons=3,
-                        labelArray3=("Add", "Subtract", "Replace"),
-                        select=ops.index(op) + 1 if op in ops else 1, columnWidth4=(110, 60, 80, 80),
-                        onCommand1=lambda *_: (_set("length_op", "add"), _update_enable()),
-                        onCommand2=lambda *_: (_set("length_op", "subtract"), _update_enable()),
-                        onCommand3=lambda *_: (_set("length_op", "replace"), _update_enable()))
-    _controls["flow"] = _slider("Flow", "length_flow", 0.0, 1.0)
-    _controls["value"] = _slider("Value", "length_value", 0.0, 1.0)
+    _scalar_frame("length", "Length (B)")
+    _scalar_frame("density", "Density (furDensity: 1 = every strand, 0 = bare)")
+    _slider("Default density", "default_density", 0.0, 1.0)
+    cmds.button(label="Reset density...", command=_reset_density)
     cmds.setParent("..")
 
     cmds.frameLayout(label="Color set (furFlow)", collapsable=False, marginHeight=4)

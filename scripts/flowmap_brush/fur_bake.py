@@ -2,14 +2,20 @@
 
 The image is the fur "height" pattern over UV 0..1 (white = full-length strand, black
 = no fur), exactly what the shader computes, via fur_noise.py.
+
+With "Bake density" on, the furDensity colors painted on a mesh are drawn into UV
+space (uv_raster.py) and thin the strands like the shader's Use Density Map does.
+That image belongs to that mesh's UV layout and no longer tiles.
 """
 
 import os
 import time
 
 import maya.cmds as cmds
+import maya.api.OpenMaya as om
 
-from . import fur_noise
+from . import fur_noise, uv_raster
+from .mesh_cache import DENSITY_SET, dag_path
 
 WINDOW = "flowmapFurBakeWindow"
 SHADER_FILE = "furFlowShell.ogsfx"
@@ -46,13 +52,55 @@ def read_params(node):
     return params
 
 
-def bake_node(node, path, size, bits=8):
-    """Bake `node`'s pattern to `path`. Returns the seconds taken, or None if cancelled."""
+def density_meshes(node=None):
+    """Mesh shapes with a furDensity set; ones that use `node` come first."""
+    meshes = [m for m in cmds.ls(type="mesh", long=True, noIntermediate=True) or []
+              if DENSITY_SET in (cmds.polyColorSet(m, query=True, allColorSets=True) or [])]
+    assigned = set()
+    if node:
+        for sg in cmds.listConnections(node + ".outColor", type="shadingEngine") or []:
+            for member in cmds.sets(sg, query=True) or []:
+                for shape in cmds.ls(member, long=True, objectsOnly=True) or []:
+                    if cmds.nodeType(shape) != "mesh":
+                        shape = (cmds.listRelatives(shape, shapes=True, fullPath=True, noIntermediate=True)
+                                 or [shape])[0]
+                    assigned.add(shape)
+    return sorted(meshes, key=lambda m: (m not in assigned, m))
+
+
+def density_triangles(shape):
+    """UV triangles of `shape` with their furDensity values (fan-triangulated faces)."""
+    fn = om.MFnMesh(dag_path(shape))
+    uv_set = fn.currentUVSetName()
+    if not uv_set:
+        return []
+    us, vs = fn.getUVs(uv_set)
+    uv_counts, uv_ids = fn.getAssignedUVs(uv_set)
+    counts, _verts = fn.getVertices()
+    colors = fn.getFaceVertexColors(DENSITY_SET, om.MColor((1.0, 1.0, 1.0, 1.0)))
+    triangles = []
+    corner = 0
+    uv_pos = 0
+    for face, n in enumerate(counts):
+        if uv_counts[face] == n and n >= 3:
+            ids = uv_ids[uv_pos:uv_pos + n]
+            uvs = [(us[i], vs[i]) for i in ids]
+            dens = [colors[corner + k].r for k in range(n)]
+            for k in range(1, n - 1):
+                triangles.append((uvs[0], uvs[k], uvs[k + 1], dens[0], dens[k], dens[k + 1]))
+        uv_pos += uv_counts[face]
+        corner += n
+    return triangles
+
+
+def bake_node(node, path, size, bits=8, density_mesh=None):
+    """Bake `node`'s pattern to `path`, thinned by `density_mesh`'s furDensity if given.
+    Returns the seconds taken, or None if cancelled."""
     params = read_params(node)
     start = time.time()
     cmds.progressWindow(title="Bake Fur Noise", status="Baking %dx%d..." % (size, size),
                         progress=0, maxValue=100, isInterruptable=True)
-    last = [0]
+    last = [-1]
 
     def progress(fraction):
         step = int(fraction * 100)
@@ -64,7 +112,19 @@ def bake_node(node, path, size, bits=8):
         return True
 
     try:
-        rows = fur_noise.bake(params, size, progress)
+        density = None
+        if density_mesh:
+            cmds.progressWindow(edit=True, status="Drawing density from %s..." % density_mesh.split("|")[-1])
+            result = uv_raster.rasterize_density(density_triangles(density_mesh), size, progress)
+            if result is None:
+                return None
+            density, overlapped = result
+            if overlapped > size * size * 0.01:
+                cmds.warning("Flowmap Brush: %s has overlapping UVs; where they overlap the last "
+                             "face drawn sets the density." % density_mesh.split("|")[-1])
+            cmds.progressWindow(edit=True, status="Baking %dx%d..." % (size, size))
+            last[0] = -1
+        rows = fur_noise.bake(params, size, progress, density)
     finally:
         cmds.progressWindow(endProgress=True)
     if rows is None:
@@ -99,6 +159,23 @@ def _browse(*_):
 def _node_changed(node):
     if node and node != "(none)":
         cmds.textField(_controls["path"], edit=True, text=_default_path(node))
+        _fill_meshes(node)
+
+
+def _fill_meshes(node):
+    menu = _controls["mesh"]
+    for item in cmds.optionMenu(menu, query=True, itemListLong=True) or []:
+        cmds.deleteUI(item)
+    meshes = density_meshes(node if node and node != "(none)" else None)
+    _controls["mesh_paths"] = meshes
+    for m in meshes or ["(no mesh with furDensity)"]:
+        cmds.menuItem(label=m.split("|")[-1] if m.startswith("|") else m, parent=menu)
+    _density_toggled()
+
+
+def _density_toggled(*_):
+    on = cmds.checkBox(_controls["density"], query=True, value=True)
+    cmds.optionMenu(_controls["mesh"], edit=True, enable=on and bool(_controls.get("mesh_paths")))
 
 
 def _bake(*_):
@@ -116,7 +193,15 @@ def _bake(*_):
     bits = 16 if cmds.checkBox(_controls["bits16"], query=True, value=True) else 8
     cmds.optionVar(stringValue=(OPTION_PREFIX + "size", str(size)))
     cmds.optionVar(intValue=(OPTION_PREFIX + "bits16", int(bits == 16)))
-    seconds = bake_node(node, path, size, bits)
+    density_mesh = None
+    if cmds.checkBox(_controls["density"], query=True, value=True):
+        meshes = _controls.get("mesh_paths") or []
+        if not meshes:
+            cmds.warning("Flowmap Brush: no mesh has a furDensity color set (paint in Density mode first).")
+            return
+        density_mesh = meshes[cmds.optionMenu(_controls["mesh"], query=True, select=True) - 1]
+    cmds.optionVar(intValue=(OPTION_PREFIX + "density", int(density_mesh is not None)))
+    seconds = bake_node(node, path, size, bits, density_mesh)
     if seconds is None:
         cmds.warning("Flowmap Brush: bake cancelled.")
     else:
@@ -128,7 +213,7 @@ def show():
     if cmds.window(WINDOW, exists=True):
         cmds.deleteUI(WINDOW)
     nodes = fur_shaders()
-    cmds.window(WINDOW, title="Bake Fur Noise", widthHeight=(420, 170))
+    cmds.window(WINDOW, title="Bake Fur Noise", widthHeight=(420, 240))
     cmds.columnLayout(adjustableColumn=True, rowSpacing=6, columnAttach=("both", 8))
     cmds.text(label="Bakes the shader's noise layers to a tileable grayscale PNG over UV 0..1.",
               align="left")
@@ -149,5 +234,14 @@ def show():
                                         value=bool(cmds.optionVar(query=OPTION_PREFIX + "bits16"))
                                         if cmds.optionVar(exists=OPTION_PREFIX + "bits16") else False)
     cmds.setParent("..")
+    saved_density = bool(cmds.optionVar(query=OPTION_PREFIX + "density")) \
+        if cmds.optionVar(exists=OPTION_PREFIX + "density") else False
+    _controls["density"] = cmds.checkBox(
+        label="Bake density (thin strands by a mesh's painted furDensity)", value=saved_density,
+        changeCommand=_density_toggled)
+    _controls["mesh"] = cmds.optionMenu(label="Mesh")
+    cmds.text(label="With density the image fits that mesh's UVs only and no longer tiles.",
+              align="left", font="smallPlainLabelFont")
+    _fill_meshes(nodes[0] if nodes else None)
     cmds.button(label="Bake", height=30, command=_bake)
     cmds.showWindow(WINDOW)
