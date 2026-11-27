@@ -178,6 +178,9 @@ def _add_menu():
     cmds.menuItem(label="Flowmap Brush...", parent=MENU_NAME,
                   annotation="Comb fur direction (R/G) and paint fur length (B) as vertex colors",
                   command="from flowmap_brush import ui; ui.show()", sourceType="python")
+    cmds.menuItem(label="Bake Fur Noise...", parent=MENU_NAME,
+                  annotation="Bake a furFlowShell shader's noise layers to a tileable PNG",
+                  command="from flowmap_brush import fur_bake; fur_bake.show()", sourceType="python")
 
 
 def _remove_menu():

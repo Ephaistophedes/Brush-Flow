@@ -49,7 +49,7 @@ Comb only changes R/G. Length only changes B.
 
 ## Test fur shader
 
-`shaders/furFlowShell.ogsfx` is a shell-fur viewport shader for Maya's **GLSLShader** node. It reads the `furFlow` colors, so you can see the combed fur while you paint. It draws up to 32 shells, and each one is a copy of the surface pushed out along the normal. A cell-noise pattern cuts out round, tapering strands, and each shell leans further along the painted direction.
+`shaders/furFlowShell.ogsfx` is a shell-fur viewport shader for Maya's **GLSLShader** node. It reads the `furFlow` colors, so you can see the combed fur while you paint. It draws up to 32 shells, and each one is a copy of the surface pushed out along the normal. A stack of up to three noise layers decides where strands grow and how long they are, and each shell leans further along the painted direction.
 
 Setup:
 
@@ -58,6 +58,8 @@ Setup:
 3. In its Attribute Editor, set **Shader File** to `shaders/furFlowShell.ogsfx`.
 4. In the vertex attributes section, set **Color0** to the `furFlow` color set.
 5. Turn on textured display in the viewport (press **6**). Maya draws GLSL shaders only in textured mode; otherwise the mesh shows plain grey.
+
+After editing or regenerating the `.ogsfx` file, click **Reload** next to Shader File, or run `GLSLShader -r yourShader`. Maya caches shaders by path, so setting the same path again keeps the old version.
 
 From Python, steps 2–4 are:
 
@@ -82,17 +84,33 @@ Parameters:
 | | Comb Strength | How far strands lean along the painted direction. |
 | | Gravity | Pulls strand tips toward world −Y. |
 | | Flip Green | Reads G as −V. Leave it off unless the colors were painted with *Flip green*. |
-| Strands | Density | Strands per UV unit. |
-| | Thickness | Strand radius at the root, as a fraction of the noise cell. |
+| Strands | Thickness | Strand radius at the root, as a fraction of the noise cell. Used by Strands layers. |
 | | Taper | How much strands thin toward the tip. |
-| | Jitter | How far strand positions wander from a regular grid. |
+| | Jitter | How far strand (and Cells) positions wander from a regular grid. |
 | | Length Variation | Random per-strand shortening. |
+| Layer 1–3 | Type | Off, Strands (one strand per cell), Fractal (smooth value-noise fBm), Ridged (sharp crests), Cells (distance to the nearest point). |
+| | Blend | How the layer combines with the layers above it: Multiply, Add, Subtract, Max, Min, or Replace. The stack starts at 1 (full length). |
+| | Scale | Cells per UV unit (strand density for Strands). Rounded to a whole number so the pattern tiles across UV 0–1. Up to 4096. |
+| | Octaves, Roughness | Fractal detail: each octave doubles the frequency and multiplies the strength by Roughness. Strands ignore them. |
+| | Strength | How much of the layer is blended in. |
+| | Levels Low / High | Remaps the layer's value: Low becomes 0 and High becomes 1. Squeeze them together for harder edges or patches. |
+| | Invert, Seed | Flip the layer, and pick a different random pattern. |
 | Color | Root / Tip Color | Color gradient along the strand. |
 | | Color Variation | Random per-strand brightness. |
 | | Root Occlusion | Darkens toward the root. |
 | Lighting | Light Direction, Ambient | One world-space directional light plus ambient. Maya's scene lights are not used. |
 | | Specular, Glossiness | Strand-style (Kajiya-Kay) highlight. |
-| Debug | Show Vertex Color | Shows the raw `furFlow` colors instead of fur. |
+| Debug | View | Fur, Vertex Color (raw `furFlow` colors), or Noise Pattern (the layer stack as grey: white = full-length strands, black = bare skin). |
+
+The default stack is Strands (Replace) for the strands, then a Fractal layer multiplied at 0.6 to give the fur patchy length variation. For example, to clump strands, add a Cells layer on Multiply at a low scale. For thin streaks, add a Ridged layer on Min.
+
+Every slider has an explicit range; the GLSLShader node otherwise caps any value without one at 1.0, which is why Density used to stop working.
+
+### Bake the noise to a PNG
+
+**Flowmap > Bake Fur Noise...** writes a furFlowShell shader's layer stack to a tileable grayscale PNG over UV 0–1 (256–4096 px, 8- or 16-bit). The image is what the shader's Noise Pattern view shows: white = full-length fur, black = none. It uses the same integer hash as the shader, so the two match pixel for pixel. The default file is `<project>/images/<shader>_noise.png`. Baking is plain Python (Maya 2022/2023 ship no numpy), about 1.5 s at 512 px and 25 s at 2048 px; you can cancel it from the progress bar.
+
+From a script: `from flowmap_brush import fur_bake; fur_bake.bake_node("furFlowShell", "C:/tmp/noise.png", 1024, bits=16)`.
 
 The shader file is generated: ogsfx has no per-pass uniforms, so every shell is its own pass. To change the maximum shell count, edit `MAX_SHELLS` in `tools/make_fur_shader.py` and run `python tools/make_fur_shader.py`.
 
@@ -110,5 +128,7 @@ The shader file is generated: ogsfx has no per-pass uniforms, so every shell is 
 - `scripts/flowmap_brush/mesh_cache.py`: reads the mesh and writes the colors.
 - `scripts/flowmap_brush/brush.py`: the brush tool (a `draggerContext`).
 - `scripts/flowmap_brush/ui.py`: the tool window.
+- `scripts/flowmap_brush/fur_noise.py`: the fur noise layers in plain Python. The shader generator and the baker both use it.
+- `scripts/flowmap_brush/fur_bake.py`: the Bake Fur Noise window.
 - `shaders/furFlowShell.ogsfx`: the test fur shader (generated by `tools/make_fur_shader.py`).
-- `tests/test_frames.py`: math tests. Run them with `python tests/test_frames.py`.
+- `tests/test_frames.py`, `tests/test_fur_noise.py`: math and noise tests. Run them with `python tests/test_frames.py` and `python tests/test_fur_noise.py`.

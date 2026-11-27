@@ -1,146 +1,129 @@
 """Write shaders/furFlowShell.ogsfx: a shell-fur viewport shader for Maya's GLSLShader.
 
 ogsfx has no per-pass uniforms, so each shell is its own pass with a constant
-SHELL_INDEX block in front of the shared vertex shader. Change MAX_SHELLS and
-re-run to get more (or fewer) passes:  python tools/make_fur_shader.py
+SHELL_INDEX block in front of the shared vertex shader. The noise layers, their
+names and defaults come from scripts/flowmap_brush/fur_noise.py, which is also the
+baker, so the viewport and baked textures match.
+
+    python tools/make_fur_shader.py
+
+Every float/int slider gets an explicit UIMin and UIMax: Maya's GLSLShader sets a
+hard maximum of 1.0 on any parameter that has no UIMax.
 """
 
 import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+from flowmap_brush import fur_noise  # noqa: E402
 
 MAX_SHELLS = 32
-OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "shaders", "furFlowShell.ogsfx")
+OUT = os.path.join(ROOT, "shaders", "furFlowShell.ogsfx")
 
-HEADER = r"""// Fur Flow Shell -- shell fur for Maya Viewport 2.0 (GLSLShader, OpenGL Core Profile).
+_order = [0]
+
+
+def _num(x):
+    return ("%.6f" % x).rstrip("0").rstrip(".") if isinstance(x, float) else str(x)
+
+
+def uniform(kind, name, label, group, default, lo=None, hi=None, soft_hi=None, step=None, fields=None, widget=None):
+    """One annotated uniform. Numbers always get UIMin and UIMax (see module doc)."""
+    _order[0] += 1
+    ann = ['string UIName = "%s";' % label, 'string UIGroup = "%s";' % group, "int UIOrder = %d;" % _order[0]]
+    if fields:
+        ann.append('string UIFieldNames = "%s";' % ":".join(fields))
+    if widget:
+        ann.append('string UIWidget = "%s";' % widget)
+    elif kind in ("float", "int") and not fields:
+        ann.append('string UIWidget = "Slider";')
+    if lo is not None:
+        ann.append("float UIMin = %s;" % _num(float(lo)))
+    if hi is not None:
+        ann.append("float UIMax = %s;" % _num(float(hi)))
+    if soft_hi is not None:
+        ann.append("float UISoftMax = %s;" % _num(float(soft_hi)))
+    if step is not None:
+        ann.append("float UIStep = %s;" % _num(float(step)))
+    if kind == "bool":
+        value = "true" if default else "false"
+    elif kind == "vec3":
+        value = "{%s}" % ", ".join(_num(float(c)) for c in default)
+    elif kind == "int":
+        value = str(int(default))
+    else:
+        value = _num(float(default)) if "." in _num(float(default)) else _num(float(default)) + ".0"
+    return "uniform %s %s\n<\n\t%s\n> = %s;\n" % (kind, name, "\n\t".join(ann), value)
+
+
+def uniforms():
+    s = fur_noise.STRAND_DEFAULTS
+    out = ["// ------------------------------------------------------------------ shape\n"]
+    out.append(uniform("float", "ShellCount", "Shell Count", "Shape", 24.0, 1, MAX_SHELLS, step=1))
+    out.append(uniform("float", "FurLength", "Fur Length", "Shape", 0.15, 0, 1000, soft_hi=1, step=0.01))
+    out.append(uniform("float", "LengthFromBlue", "Length From Blue", "Shape", 1.0, 0, 1, step=0.01))
+    out.append(uniform("float", "CombStrength", "Comb Strength", "Shape", 1.0, 0, 10, soft_hi=3, step=0.01))
+    out.append(uniform("float", "Gravity", "Gravity", "Shape", 0.0, 0, 10, soft_hi=2, step=0.01))
+    out.append(uniform("bool", "FlipGreen", "Flip Green", "Shape", False))
+
+    out.append("\n// ------------------------------------------------------------------ strands (all Strands/Cells layers)\n")
+    out.append(uniform("float", "Thickness", "Thickness", "Strands", s["Thickness"], 0, 1, step=0.01))
+    out.append(uniform("float", "Taper", "Taper", "Strands", s["Taper"], 0, 1, step=0.01))
+    out.append(uniform("float", "Jitter", "Jitter", "Strands", s["Jitter"], 0, 1, step=0.01))
+    out.append(uniform("float", "LengthVariation", "Length Variation", "Strands", s["LengthVariation"], 0, 1, step=0.01))
+
+    for i, d in enumerate(fur_noise.LAYER_DEFAULTS):
+        n = i + 1
+        g = "Noise Layer %d" % n
+        p = "L%d" % n
+        out.append("\n// ------------------------------------------------------------------ noise layer %d\n" % n)
+        out.append(uniform("int", p + "Type", "Type", g, d["Type"], 0, len(fur_noise.LAYER_TYPES) - 1, fields=fur_noise.LAYER_TYPES))
+        out.append(uniform("int", p + "Blend", "Blend", g, d["Blend"], 0, len(fur_noise.BLEND_MODES) - 1, fields=fur_noise.BLEND_MODES))
+        out.append(uniform("float", p + "Scale", "Scale (tiles per UV)", g, d["Scale"], 1, 4096, soft_hi=400, step=1))
+        out.append(uniform("int", p + "Octaves", "Octaves", g, d["Octaves"], 1, 8, step=1))
+        out.append(uniform("float", p + "Roughness", "Roughness", g, d["Roughness"], 0, 1, step=0.01))
+        out.append(uniform("float", p + "Strength", "Strength", g, d["Strength"], 0, 1, step=0.01))
+        out.append(uniform("float", p + "Low", "Levels Low", g, d["Low"], 0, 1, step=0.01))
+        out.append(uniform("float", p + "High", "Levels High", g, d["High"], 0, 1, step=0.01))
+        out.append(uniform("bool", p + "Invert", "Invert", g, d["Invert"]))
+        out.append(uniform("int", p + "Seed", "Seed", g, d["Seed"], 0, 9999, step=1))
+
+    out.append("\n// ------------------------------------------------------------------ color\n")
+    out.append(uniform("vec3", "RootColor", "Root Color", "Color", (0.18, 0.11, 0.06), widget="ColorPicker"))
+    out.append(uniform("vec3", "TipColor", "Tip Color", "Color", (0.85, 0.65, 0.42), widget="ColorPicker"))
+    out.append(uniform("float", "ColorVariation", "Color Variation", "Color", 0.25, 0, 1, step=0.01))
+    out.append(uniform("float", "RootOcclusion", "Root Occlusion", "Color", 0.6, 0, 1, step=0.01))
+
+    out.append("\n// ------------------------------------------------------------------ lighting\n")
+    out.append(uniform("vec3", "LightDirection", "Light Direction", "Lighting", (0.4, 1.0, 0.6)))
+    out.append(uniform("float", "Ambient", "Ambient", "Lighting", 0.3, 0, 1, step=0.01))
+    out.append(uniform("float", "Specular", "Specular", "Lighting", 0.25, 0, 10, soft_hi=1, step=0.01))
+    out.append(uniform("float", "Glossiness", "Glossiness", "Lighting", 60.0, 1, 1000, soft_hi=200, step=1))
+
+    out.append("\n// ------------------------------------------------------------------ debug\n")
+    out.append(uniform("int", "DebugView", "View", "Debug", 0, 0, 2, fields=["Fur", "Vertex Color", "Noise Pattern"]))
+    return "\n".join(out)
+
+
+HEADER = r"""#version 410
+// Fur Flow Shell -- shell fur for Maya Viewport 2.0 (GLSLShader, OpenGL Core Profile).
 // Reads the furFlow vertex colors painted with the Flowmap Brush:
 //   R, G = hair direction in UV tangent space (0.5 = none), B = fur length (0..1).
-// Hook-up: on the GLSLShader node, set the COLOR0 stream ("inColor") to the furFlow color set.
+// Hook-up: on the GLSLShader node, set the Color0 vertex stream to the furFlow color set,
+// and show the viewport in textured mode (6) -- Maya draws GLSL shaders only there.
 // GENERATED by tools/make_fur_shader.py (MAX_SHELLS = %(max)d) -- edit that script, not this file.
+// The noise matches scripts/flowmap_brush/fur_noise.py, which bakes it to a PNG.
 
 // ------------------------------------------------------------------ matrices
 uniform mat4 gWorld : World < string UIWidget = "None"; >;
 uniform mat4 gViewPrj : ViewProjection < string UIWidget = "None"; >;
 uniform mat4 gViewI : ViewInverse < string UIWidget = "None"; >;
 
-// ------------------------------------------------------------------ shape
-uniform float ShellCount
-<
-	string UIName = "Shell Count"; string UIGroup = "Shape"; int UIOrder = 1;
-	string UIWidget = "Slider"; float UIMin = 1.0; float UIMax = %(max)d.0; float UIStep = 1.0;
-> = 24.0;
+"""
 
-uniform float FurLength
-<
-	string UIName = "Fur Length"; string UIGroup = "Shape"; int UIOrder = 2;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UISoftMax = 1.0; float UIStep = 0.01;
-> = 0.15;
-
-uniform float LengthFromBlue
-<
-	string UIName = "Length From Blue"; string UIGroup = "Shape"; int UIOrder = 3;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UIMax = 1.0; float UIStep = 0.01;
-> = 1.0;
-
-uniform float CombStrength
-<
-	string UIName = "Comb Strength"; string UIGroup = "Shape"; int UIOrder = 4;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UISoftMax = 3.0; float UIStep = 0.01;
-> = 1.0;
-
-uniform float Gravity
-<
-	string UIName = "Gravity"; string UIGroup = "Shape"; int UIOrder = 5;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UISoftMax = 2.0; float UIStep = 0.01;
-> = 0.0;
-
-uniform bool FlipGreen
-<
-	string UIName = "Flip Green"; string UIGroup = "Shape"; int UIOrder = 6;
-> = false;
-
-// ------------------------------------------------------------------ strands (noise)
-uniform float Density
-<
-	string UIName = "Density"; string UIGroup = "Strands"; int UIOrder = 10;
-	string UIWidget = "Slider"; float UIMin = 1.0; float UISoftMax = 400.0; float UIStep = 1.0;
-> = 120.0;
-
-uniform float Thickness
-<
-	string UIName = "Thickness"; string UIGroup = "Strands"; int UIOrder = 11;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UIMax = 1.0; float UIStep = 0.01;
-> = 0.45;
-
-uniform float Taper
-<
-	string UIName = "Taper"; string UIGroup = "Strands"; int UIOrder = 12;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UIMax = 1.0; float UIStep = 0.01;
-> = 1.0;
-
-uniform float Jitter
-<
-	string UIName = "Jitter"; string UIGroup = "Strands"; int UIOrder = 13;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UIMax = 1.0; float UIStep = 0.01;
-> = 0.9;
-
-uniform float LengthVariation
-<
-	string UIName = "Length Variation"; string UIGroup = "Strands"; int UIOrder = 14;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UIMax = 1.0; float UIStep = 0.01;
-> = 0.4;
-
-// ------------------------------------------------------------------ color
-uniform vec3 RootColor
-<
-	string UIName = "Root Color"; string UIGroup = "Color"; int UIOrder = 20; string UIWidget = "ColorPicker";
-> = {0.18, 0.11, 0.06};
-
-uniform vec3 TipColor
-<
-	string UIName = "Tip Color"; string UIGroup = "Color"; int UIOrder = 21; string UIWidget = "ColorPicker";
-> = {0.85, 0.65, 0.42};
-
-uniform float ColorVariation
-<
-	string UIName = "Color Variation"; string UIGroup = "Color"; int UIOrder = 22;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UIMax = 1.0; float UIStep = 0.01;
-> = 0.25;
-
-uniform float RootOcclusion
-<
-	string UIName = "Root Occlusion"; string UIGroup = "Color"; int UIOrder = 23;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UIMax = 1.0; float UIStep = 0.01;
-> = 0.6;
-
-// ------------------------------------------------------------------ lighting
-uniform vec3 LightDirection
-<
-	string UIName = "Light Direction"; string UIGroup = "Lighting"; int UIOrder = 30;
-> = {0.4, 1.0, 0.6};
-
-uniform float Ambient
-<
-	string UIName = "Ambient"; string UIGroup = "Lighting"; int UIOrder = 31;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UIMax = 1.0; float UIStep = 0.01;
-> = 0.3;
-
-uniform float Specular
-<
-	string UIName = "Specular"; string UIGroup = "Lighting"; int UIOrder = 32;
-	string UIWidget = "Slider"; float UIMin = 0.0; float UISoftMax = 1.0; float UIStep = 0.01;
-> = 0.25;
-
-uniform float Glossiness
-<
-	string UIName = "Glossiness"; string UIGroup = "Lighting"; int UIOrder = 33;
-	string UIWidget = "Slider"; float UIMin = 1.0; float UISoftMax = 200.0; float UIStep = 1.0;
-> = 60.0;
-
-// ------------------------------------------------------------------ debug
-uniform bool ShowVertexColor
-<
-	string UIName = "Show Vertex Color"; string UIGroup = "Debug"; int UIOrder = 40;
-> = false;
-
+BODY = r"""
 // ------------------------------------------------------------------ streams
 attribute APPDATA
 {
@@ -167,18 +150,164 @@ attribute PIXELOUT
 	vec4 outColor : COLOR0;
 };
 
-// ------------------------------------------------------------------ code
-GLSLShader Common
+// ------------------------------------------------------------------ noise (mirrors fur_noise.py)
+GLSLShader Noise
 {
-	vec2 hash22(vec2 p)
+	uvec2 pcg2d(uvec2 v)
 	{
-		p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-		return fract(sin(p) * 43758.5453);
+		v = v * 1664525u + 1013904223u;
+		v.x += v.y * 1664525u;
+		v.y += v.x * 1664525u;
+		v = v ^ (v >> 16u);
+		v.x += v.y * 1664525u;
+		v.y += v.x * 1664525u;
+		v = v ^ (v >> 16u);
+		return v;
 	}
 
-	float hash21(vec2 p)
+	float toUnit(uint h)
 	{
-		return fract(sin(dot(p, vec2(41.37, 289.13))) * 43758.5453);
+		return float(h >> 8u) / 16777216.0;
+	}
+
+	uvec2 cellHash(ivec2 c, uint seed)
+	{
+		return pcg2d(uvec2(c) + uvec2(seed * 747796405u, seed * 2891336453u));
+	}
+
+	uint layerSeed(int layer, int octave, int seed)
+	{
+		return uint(seed) * 131u + uint(octave) * 7u + uint(layer) * 1009u;
+	}
+
+	ivec2 wrapCell(ivec2 c, int n)
+	{
+		return ((c % n) + n) % n;
+	}
+
+	// Distance to the nearest jittered cell point (tiling with period n).
+	float nearestPoint(vec2 x, int n, uint seed, out float strandSeed)
+	{
+		vec2 i = floor(x);
+		vec2 f = x - i;
+		ivec2 ic = ivec2(i);
+		float best = 10.0;
+		strandSeed = 0.0;
+		for (int dy = -1; dy <= 1; dy++)
+		{
+			for (int dx = -1; dx <= 1; dx++)
+			{
+				uvec2 h = cellHash(wrapCell(ic + ivec2(dx, dy), n), seed);
+				vec2 j = 0.5 + (vec2(toUnit(h.x), toUnit(h.y)) - 0.5) * Jitter;
+				float d = length(f - (vec2(float(dx), float(dy)) + j));
+				if (d < best)
+				{
+					best = d;
+					strandSeed = toUnit(h.x ^ h.y);
+				}
+			}
+		}
+		return best;
+	}
+
+	float valueNoise(vec2 x, int n, uint seed)
+	{
+		vec2 i = floor(x);
+		vec2 f = x - i;
+		ivec2 ic = ivec2(i);
+		vec2 u = f * f * (3.0 - 2.0 * f);
+		float a = toUnit(cellHash(wrapCell(ic, n), seed).x);
+		float b = toUnit(cellHash(wrapCell(ic + ivec2(1, 0), n), seed).x);
+		float c = toUnit(cellHash(wrapCell(ic + ivec2(0, 1), n), seed).x);
+		float d = toUnit(cellHash(wrapCell(ic + ivec2(1, 1), n), seed).x);
+		float top = a + (b - a) * u.x;
+		float bottom = c + (d - c) * u.x;
+		return top + (bottom - top) * u.y;
+	}
+
+	// type: 1 Strands, 2 Fractal, 3 Ridged, 4 Cells
+	float layerValue(int index, int type, float scale, int octaves, float rough, float low, float high,
+	                 bool invert, int seed, inout float strandSeed, vec2 uv)
+	{
+		int n0 = max(1, int(floor(scale + 0.5)));
+		float val = 0.0;
+		if (type == 1)
+		{
+			float s;
+			float d = nearestPoint(uv * float(n0), n0, layerSeed(index, 0, seed), s);
+			strandSeed = s;
+			float r = max(Thickness, 1e-4);
+			float inside = d <= r ? 1.0 : 0.0;
+			float cone = clamp(1.0 - d / r, 0.0, 1.0);
+			val = mix(inside, cone, Taper) * (1.0 - LengthVariation * s);
+		}
+		else
+		{
+			int count = clamp(octaves, 1, 8);
+			float total = 0.0;
+			float norm = 0.0;
+			float amp = 1.0;
+			for (int o = 0; o < 8; o++)
+			{
+				if (o >= count)
+					break;
+				int n = n0 << o;
+				vec2 x = uv * float(n);
+				uint sd = layerSeed(index, o, seed);
+				float nv;
+				if (type == 4)
+				{
+					float s;
+					nv = clamp(1.0 - nearestPoint(x, n, sd, s), 0.0, 1.0);
+				}
+				else
+				{
+					nv = valueNoise(x, n, sd);
+					if (type == 3)
+					{
+						nv = 1.0 - abs(2.0 * nv - 1.0);
+						nv *= nv;
+					}
+				}
+				total += amp * nv;
+				norm += amp;
+				amp *= rough;
+			}
+			val = norm > 0.0 ? total / norm : 0.0;
+		}
+		val = clamp((val - low) / max(high - low, 1e-4), 0.0, 1.0);
+		if (invert)
+			val = 1.0 - val;
+		return val;
+	}
+
+	// mode: 0 Multiply, 1 Add, 2 Subtract, 3 Max, 4 Min, 5 Replace
+	float blendLayer(float acc, float val, int mode, float s)
+	{
+		if (mode == 0) return acc * (1.0 + (val - 1.0) * s);
+		if (mode == 1) return acc + val * s;
+		if (mode == 2) return acc - val * s;
+		if (mode == 3) return acc + (max(acc, val) - acc) * s;
+		if (mode == 4) return acc + (min(acc, val) - acc) * s;
+		return acc + (val - acc) * s;
+	}
+
+	// Strand length 0..1 at this UV (the fur "height" pattern).
+	// Maya treats shader output as linear light and applies the view transform, while
+	// image files are decoded from sRGB first. Debug views go through the same decode so
+	// they look like the baked PNG / the raw vertex colors would on screen.
+	vec3 srgbToLinear(vec3 c)
+	{
+		c = clamp(c, 0.0, 1.0);
+		return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+	}
+
+	float furHeight(vec2 uv, out float strandSeed)
+	{
+		float acc = 1.0;
+		strandSeed = 0.5;
+%(layer_calls)s
+		return clamp(acc, 0.0, 1.0);
 	}
 }
 
@@ -209,8 +338,9 @@ GLSLShader VS
 		VS_OUT.Flow = inColor;
 		VS_OUT.HeightLen = vec2(h, len);
 
-		if (SHELL_INDEX > ShellCount + 0.5)
-			gl_Position = vec4(0.0, 0.0, -2.0, 1.0);   // unused shell: degenerate, drawn as nothing
+		bool unused = SHELL_INDEX > ShellCount + 0.5 || (DebugView != 0 && SHELL_INDEX > 0.5);
+		if (unused)
+			gl_Position = vec4(0.0, 0.0, -2.0, 1.0);   // degenerate: drawn as nothing
 		else
 			gl_Position = gViewPrj * vec4(P, 1.0);
 	}
@@ -220,52 +350,31 @@ GLSLShader FS
 {
 	void main()
 	{
-		if (ShowVertexColor)
+		if (DebugView == 1)
 		{
-			outColor = vec4(PS_IN.Flow.rgb, 1.0);
+			outColor = vec4(srgbToLinear(PS_IN.Flow.rgb), 1.0);
 			return;
 		}
 
 		float h = PS_IN.HeightLen.x;
 		float len = PS_IN.HeightLen.y;
+		float strandSeed;
+		float height = furHeight(PS_IN.UV, strandSeed);
 
-		// Cellular noise: one strand per cell, at a jittered point.
-		vec2 g = PS_IN.UV * Density;
-		vec2 cell = floor(g);
-		vec2 f = g - cell;
-		float best = 10.0;
-		float seed = 0.0;
-		for (int y = -1; y <= 1; y++)
+		if (DebugView == 2)
 		{
-			for (int x = -1; x <= 1; x++)
-			{
-				vec2 o = vec2(float(x), float(y));
-				vec2 c = cell + o;
-				vec2 pt = o + 0.5 + (hash22(c) - 0.5) * Jitter;
-				float d = length(f - pt);
-				if (d < best)
-				{
-					best = d;
-					seed = hash21(c);
-				}
-			}
+			outColor = vec4(srgbToLinear(vec3(height)), 1.0);
+			return;
 		}
 
 		if (h > 0.0)
 		{
-			if (len <= 1e-5)
-				discard;
-			float strandLen = 1.0 - LengthVariation * seed;
-			if (h > strandLen)
-				discard;
-			float t = h / strandLen;
-			float radius = Thickness * mix(1.0, 1.0 - t, Taper);
-			if (best > radius)
+			if (len <= 1e-5 || h > height)
 				discard;
 		}
 
 		vec3 color = mix(RootColor, TipColor, h);
-		color *= mix(1.0, 0.5 + seed, ColorVariation);
+		color *= mix(1.0, 0.5 + strandSeed, ColorVariation);
 		color *= 1.0 - RootOcclusion * (1.0 - h);
 
 		vec3 N = normalize(PS_IN.WorldNormal);
@@ -285,8 +394,19 @@ GLSLShader FS
 """
 
 
+def layer_calls():
+    lines = []
+    for i in range(fur_noise.NUM_LAYERS):
+        p = "L%d" % (i + 1)
+        lines.append(
+            "\t\tif ({p}Type != 0)\n"
+            "\t\t\tacc = blendLayer(acc, layerValue({i}, {p}Type, {p}Scale, {p}Octaves, {p}Roughness, {p}Low, {p}High,\n"
+            "\t\t\t                                 {p}Invert, {p}Seed, strandSeed, uv), {p}Blend, {p}Strength);".format(p=p, i=i))
+    return "\n".join(lines)
+
+
 def main():
-    parts = [HEADER % {"max": MAX_SHELLS}]
+    parts = [HEADER % {"max": MAX_SHELLS}, uniforms(), BODY.replace("%(layer_calls)s", layer_calls())]
     for i in range(MAX_SHELLS + 1):
         parts.append("GLSLShader Shell%02d { const float SHELL_INDEX = %d.0; }\n" % (i, i))
     parts.append("\ntechnique Main\n<\n\tstring transparency = \"opaque\";\n>\n{\n")
@@ -294,7 +414,7 @@ def main():
         parts.append(
             "\tpass P%02d\n\t{\n"
             "\t\tVertexShader (in APPDATA, out V2F VS_OUT) = { Shell%02d, VS };\n"
-            "\t\tPixelShader (in V2F PS_IN, out PIXELOUT) = { Common, FS };\n"
+            "\t\tPixelShader (in V2F PS_IN, out PIXELOUT) = { Noise, FS };\n"
             "\t}\n" % (i, i))
     parts.append("}\n")
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
