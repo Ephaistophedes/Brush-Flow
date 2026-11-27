@@ -58,6 +58,26 @@ def uniform(kind, name, label, group, default, lo=None, hi=None, soft_hi=None, s
     return "uniform %s %s\n<\n\t%s\n> = %s;\n" % (kind, name, "\n\t".join(ann), value)
 
 
+def texture(name, label, group):
+    """A 2D texture slot (FilePicker in the Attribute Editor) plus its repeating sampler."""
+    _order[0] += 1
+    return (
+        "uniform texture2D %(n)s\n<\n"
+        "\tstring ResourceName = \"\";\n"
+        "\tstring ResourceType = \"2D\";\n"
+        "\tstring UIName = \"%(l)s\";\n"
+        "\tstring UIWidget = \"FilePicker\";\n"
+        "\tstring UIGroup = \"%(g)s\";\n"
+        "\tint UIOrder = %(o)d;\n>;\n\n"
+        "uniform sampler2D %(n)sSampler = sampler_state\n{\n"
+        "\tTexture = <%(n)s>;\n"
+        "\tTEXTURE_MIN_FILTER = LINEAR;\n"
+        "\tTEXTURE_MAG_FILTER = LINEAR;\n"
+        "\tTEXTURE_WRAP_S = REPEAT;\n"
+        "\tTEXTURE_WRAP_T = REPEAT;\n"
+        "};\n" % {"n": name, "l": label, "g": group, "o": _order[0]})
+
+
 def uniforms():
     s = fur_noise.STRAND_DEFAULTS
     out = ["// ------------------------------------------------------------------ shape\n"]
@@ -92,7 +112,12 @@ def uniforms():
 
     out.append("\n// ------------------------------------------------------------------ color\n")
     out.append(uniform("vec3", "RootColor", "Root Color", "Color", (0.18, 0.11, 0.06), widget="ColorPicker"))
+    out.append(uniform("bool", "UseRootMap", "Use Root Map", "Color", False))
+    out.append(texture("RootMap", "Root Map", "Color"))
     out.append(uniform("vec3", "TipColor", "Tip Color", "Color", (0.85, 0.65, 0.42), widget="ColorPicker"))
+    out.append(uniform("bool", "UseTipMap", "Use Tip Map", "Color", False))
+    out.append(texture("TipMap", "Tip Map", "Color"))
+    out.append(uniform("bool", "MapsAreSRGB", "Maps Are sRGB", "Color", True))
     out.append(uniform("float", "ColorVariation", "Color Variation", "Color", 0.25, 0, 1, step=0.01))
     out.append(uniform("float", "RootOcclusion", "Root Occlusion", "Color", 0.6, 0, 1, step=0.01))
 
@@ -373,7 +398,23 @@ GLSLShader FS
 				discard;
 		}
 
-		vec3 color = mix(RootColor, TipColor, h);
+		// Maps use Maya's UV convention (V flipped, like the Uber shader) and replace their color.
+		vec2 mapUV = vec2(PS_IN.UV.x, 1.0 - PS_IN.UV.y);
+		vec3 rootColor = RootColor;
+		vec3 tipColor = TipColor;
+		if (UseRootMap)
+		{
+			rootColor = texture(RootMapSampler, mapUV).rgb;
+			if (MapsAreSRGB)
+				rootColor = srgbToLinear(rootColor);
+		}
+		if (UseTipMap)
+		{
+			tipColor = texture(TipMapSampler, mapUV).rgb;
+			if (MapsAreSRGB)
+				tipColor = srgbToLinear(tipColor);
+		}
+		vec3 color = mix(rootColor, tipColor, h);
 		color *= mix(1.0, 0.5 + strandSeed, ColorVariation);
 		color *= 1.0 - RootOcclusion * (1.0 - h);
 

@@ -461,19 +461,78 @@ uniform vec3 RootColor
 	string UIWidget = "ColorPicker";
 > = {0.18, 0.11, 0.06};
 
+uniform bool UseRootMap
+<
+	string UIName = "Use Root Map";
+	string UIGroup = "Color";
+	int UIOrder = 42;
+> = false;
+
+uniform texture2D RootMap
+<
+	string ResourceName = "";
+	string ResourceType = "2D";
+	string UIName = "Root Map";
+	string UIWidget = "FilePicker";
+	string UIGroup = "Color";
+	int UIOrder = 43;
+>;
+
+uniform sampler2D RootMapSampler = sampler_state
+{
+	Texture = <RootMap>;
+	TEXTURE_MIN_FILTER = LINEAR;
+	TEXTURE_MAG_FILTER = LINEAR;
+	TEXTURE_WRAP_S = REPEAT;
+	TEXTURE_WRAP_T = REPEAT;
+};
+
 uniform vec3 TipColor
 <
 	string UIName = "Tip Color";
 	string UIGroup = "Color";
-	int UIOrder = 42;
+	int UIOrder = 44;
 	string UIWidget = "ColorPicker";
 > = {0.85, 0.65, 0.42};
+
+uniform bool UseTipMap
+<
+	string UIName = "Use Tip Map";
+	string UIGroup = "Color";
+	int UIOrder = 45;
+> = false;
+
+uniform texture2D TipMap
+<
+	string ResourceName = "";
+	string ResourceType = "2D";
+	string UIName = "Tip Map";
+	string UIWidget = "FilePicker";
+	string UIGroup = "Color";
+	int UIOrder = 46;
+>;
+
+uniform sampler2D TipMapSampler = sampler_state
+{
+	Texture = <TipMap>;
+	TEXTURE_MIN_FILTER = LINEAR;
+	TEXTURE_MAG_FILTER = LINEAR;
+	TEXTURE_WRAP_S = REPEAT;
+	TEXTURE_WRAP_T = REPEAT;
+};
+
+uniform bool MapsAreSRGB
+<
+	string UIName = "Maps Are sRGB";
+	string UIGroup = "Color";
+	int UIOrder = 47;
+> = true;
 
 uniform float ColorVariation
 <
 	string UIName = "Color Variation";
 	string UIGroup = "Color";
-	int UIOrder = 43;
+	int UIOrder = 48;
 	string UIWidget = "Slider";
 	float UIMin = 0;
 	float UIMax = 1;
@@ -484,7 +543,7 @@ uniform float RootOcclusion
 <
 	string UIName = "Root Occlusion";
 	string UIGroup = "Color";
-	int UIOrder = 44;
+	int UIOrder = 49;
 	string UIWidget = "Slider";
 	float UIMin = 0;
 	float UIMax = 1;
@@ -498,14 +557,14 @@ uniform vec3 LightDirection
 <
 	string UIName = "Light Direction";
 	string UIGroup = "Lighting";
-	int UIOrder = 45;
+	int UIOrder = 50;
 > = {0.4, 1, 0.6};
 
 uniform float Ambient
 <
 	string UIName = "Ambient";
 	string UIGroup = "Lighting";
-	int UIOrder = 46;
+	int UIOrder = 51;
 	string UIWidget = "Slider";
 	float UIMin = 0;
 	float UIMax = 1;
@@ -516,7 +575,7 @@ uniform float Specular
 <
 	string UIName = "Specular";
 	string UIGroup = "Lighting";
-	int UIOrder = 47;
+	int UIOrder = 52;
 	string UIWidget = "Slider";
 	float UIMin = 0;
 	float UIMax = 10;
@@ -528,7 +587,7 @@ uniform float Glossiness
 <
 	string UIName = "Glossiness";
 	string UIGroup = "Lighting";
-	int UIOrder = 48;
+	int UIOrder = 53;
 	string UIWidget = "Slider";
 	float UIMin = 1;
 	float UIMax = 1000;
@@ -543,7 +602,7 @@ uniform int DebugView
 <
 	string UIName = "View";
 	string UIGroup = "Debug";
-	int UIOrder = 49;
+	int UIOrder = 54;
 	string UIFieldNames = "Fur:Vertex Color:Noise Pattern";
 	float UIMin = 0;
 	float UIMax = 2;
@@ -806,7 +865,23 @@ GLSLShader FS
 				discard;
 		}
 
-		vec3 color = mix(RootColor, TipColor, h);
+		// Maps use Maya's UV convention (V flipped, like the Uber shader) and replace their color.
+		vec2 mapUV = vec2(PS_IN.UV.x, 1.0 - PS_IN.UV.y);
+		vec3 rootColor = RootColor;
+		vec3 tipColor = TipColor;
+		if (UseRootMap)
+		{
+			rootColor = texture(RootMapSampler, mapUV).rgb;
+			if (MapsAreSRGB)
+				rootColor = srgbToLinear(rootColor);
+		}
+		if (UseTipMap)
+		{
+			tipColor = texture(TipMapSampler, mapUV).rgb;
+			if (MapsAreSRGB)
+				tipColor = srgbToLinear(tipColor);
+		}
+		vec3 color = mix(rootColor, tipColor, h);
 		color *= mix(1.0, 0.5 + strandSeed, ColorVariation);
 		color *= 1.0 - RootOcclusion * (1.0 - h);
 

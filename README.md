@@ -246,6 +246,8 @@ Ideas: for **clumps**, set Layer 3 to **Cells** on **Multiply** with a low Scale
 | Setting | What it does |
 | --- | --- |
 | **Root Color / Tip Color** | The color at the base and at the end of each hair. |
+| **Use Root Map / Use Tip Map** | Tick one to color the base (or the end) of the hairs with an image instead of the flat color. Pick the image in **Root Map** / **Tip Map** just below it. The image follows the model's UVs. |
+| **Maps Are sRGB** | Leave this on for normal color images (painted textures, photos). Turn it off only if your map looks too bright and washed out. |
 | **Color Variation** | Makes some hairs a little lighter or darker. |
 | **Root Occlusion** | Darkens the fur near the skin, for depth. |
 
