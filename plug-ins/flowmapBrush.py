@@ -119,19 +119,14 @@ class FlowmapBrushDrawOverride(omr.MPxDrawOverride):
             drawManager.setLineWidth(1.0)
             drawManager.mesh(omr.MUIDrawManager.kLines, points)
 
-        circle = state.get("circle")
-        if circle:
-            center, normal, radius = circle
-            drawManager.setColor(om.MColor((1.0, 0.85, 0.2, 1.0)))
-            drawManager.setLineWidth(2.0)
+        drawManager.setLineWidth(2.0)
+        drawManager.setColor(om.MColor((1.0, 0.85, 0.2, 1.0)))
+        for center, normal, radius in state.get("circle") or []:
             drawManager.circle(om.MPoint(center[0], center[1], center[2]),
                                om.MVector(normal[0], normal[1], normal[2]), radius, False)
 
-        stroke = state.get("stroke")
-        if stroke:
-            a, b = stroke
-            drawManager.setColor(om.MColor((1.0, 0.45, 0.1, 1.0)))
-            drawManager.setLineWidth(2.0)
+        drawManager.setColor(om.MColor((1.0, 0.45, 0.1, 1.0)))
+        for a, b in state.get("stroke") or []:
             drawManager.line(om.MPoint(a[0], a[1], a[2]), om.MPoint(b[0], b[1], b[2]))
 
         drawManager.endDrawable()

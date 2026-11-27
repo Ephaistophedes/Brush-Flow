@@ -7,6 +7,7 @@ from . import brush
 WINDOW = "flowmapBrushWindow"
 OPTION_PREFIX = "flowmapBrush_"
 FALLOFFS = [("Smooth", "smooth"), ("Linear", "linear"), ("Constant", "constant")]
+SYMMETRY = [("Off", "off"), ("X", "x"), ("Y", "y"), ("Z", "z")]
 
 _controls = {}
 
@@ -126,7 +127,7 @@ def show():
     _default_radius()
     if cmds.window(WINDOW, exists=True):
         cmds.deleteUI(WINDOW)
-    cmds.window(WINDOW, title="Flowmap Brush", widthHeight=(360, 520))
+    cmds.window(WINDOW, title="Flowmap Brush", widthHeight=(360, 550))
     cmds.columnLayout(adjustableColumn=True, rowSpacing=6, columnAttach=("both", 8))
 
     cmds.separator(style="none", height=4)
@@ -152,6 +153,16 @@ def show():
     current = [v for _l, v in FALLOFFS].index(brush.settings["falloff"]) if \
         brush.settings["falloff"] in [v for _l, v in FALLOFFS] else 0
     cmds.optionMenuGrp(falloff_menu, edit=True, select=current + 1)
+    symmetry_menu = cmds.optionMenuGrp(label="Symmetry", columnWidth2=(110, 120),
+                                       annotation="Mirror every dab across the mesh's own X, Y or Z axis.",
+                                       changeCommand=lambda label: _set(
+                                           "symmetry", dict(SYMMETRY)[label]))
+    for label, _value in SYMMETRY:
+        cmds.menuItem(label=label)
+    values = [v for _l, v in SYMMETRY]
+    cmds.optionMenuGrp(symmetry_menu, edit=True,
+                       select=values.index(brush.settings["symmetry"]) + 1
+                       if brush.settings["symmetry"] in values else 1)
     cmds.checkBox(label="Front faces only", value=brush.settings["front_only"],
                   changeCommand=lambda v: _set("front_only", bool(v)))
 

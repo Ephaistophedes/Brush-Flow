@@ -171,6 +171,7 @@ Combing never changes length, and painting length never changes the direction.
 
 | Setting | What it does |
 | --- | --- |
+| **Symmetry** | Paints both sides at once. Pick **X**, **Y** or **Z** for the axis the model is mirrored across (X for most characters). A second brush circle shows where the mirror side lands, and combing is mirrored too, so fur on the left cheek and the right cheek both point backwards. It uses the model's own axis, so the model's pivot needs to sit on its middle line. |
 | **Front faces only** | Only paints the side of the model facing you. Leave it on so you don't paint through to the back. |
 | **Default length** | The fur length a model starts with, and what **Reset** goes back to. |
 | **Flip green** | Only needed if a game engine or renderer shows your fur pointing the wrong way up or down. Ticking it flips the whole model; the fur in Maya stays the same. Leave it off otherwise. |

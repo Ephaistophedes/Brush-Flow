@@ -3,6 +3,7 @@
 Comb  (LMB):        corners under the brush turn toward the stroke direction.
 Length (LMB):       B goes up (Add) or toward a value (Replace); Ctrl subtracts in Add.
 Shift + LMB:        smooth directions (Comb mode) or lengths (Length mode).
+Symmetry X/Y/Z:     every dab is repeated on the other side of the mesh's own axis.
 
 During a drag colors are written straight to the mesh. On release one undoable
 `flowmapBrushStroke` command records the before/after values: one Ctrl-Z per stroke.
@@ -34,9 +35,12 @@ settings = {
     "default_length": 1.0,
     "front_only": True,
     "show_arrows": True,
+    "symmetry": "off",         # "off", "x", "y", "z" (the mesh's own axes)
 }
+SYMMETRY_AXES = {"x": 0, "y": 1, "z": 2}
 
 # Read by the display node's draw override every viewport refresh.
+# "circle" and "stroke" are lists: the brush, plus its mirror when symmetry is on.
 draw = {"circle": None, "stroke": None, "arrows": {}}
 
 _cache = None
@@ -359,6 +363,28 @@ def _view_ray(x, y):
     return source, ray
 
 
+def _mirror_hit(cache, point, ray_dir, radius):
+    """(center, face, ray_dir) for the mirror-side dab, or None when symmetry is off
+    or the other side of the mesh has no surface near the mirrored point."""
+    axis = SYMMETRY_AXES.get(settings.get("symmetry"))
+    if axis is None:
+        return None
+    target = cache.mirror_point(point, axis)
+    hit = cache.closest_face(target)
+    if hit is None:
+        return None
+    surface, face = hit
+    if frames.length(frames.sub(surface, target)) > radius:
+        return None
+    return surface, face, cache.mirror_vector(ray_dir, axis)
+
+
+def _circle(cache, point, face, ray_dir, radius):
+    frame = cache.face_frames[face]
+    normal = frame[2] if frame else (frames.normalize(frames.scale(ray_dir, -1.0)) or (0.0, 1.0, 0.0))
+    return (point, normal, radius)
+
+
 def _sample(x, y):
     cache = _stroke["cache"]
     source, ray = _view_ray(x, y)
@@ -368,9 +394,10 @@ def _sample(x, y):
         return
     point, face = hit
     radius = max(settings["radius"], 1e-6)
-    frame = cache.face_frames[face]
-    normal = frame[2] if frame else (frames.normalize(frames.scale(ray_dir, -1.0)) or (0.0, 1.0, 0.0))
-    draw["circle"] = (point, normal, radius)
+    mirror = _mirror_hit(cache, point, ray_dir, radius)
+    draw["circle"] = [_circle(cache, point, face, ray_dir, radius)]
+    if mirror:
+        draw["circle"].append(_circle(cache, mirror[0], mirror[1], mirror[2], radius))
 
     combing = settings["mode"] == "comb" and not _stroke["smooth"]
     if combing:
@@ -388,15 +415,25 @@ def _sample(x, y):
             direction = frames.normalize(frames.add(previous, step)) or step
         _stroke["direction"] = direction
         _stroke["last_hit"] = point
-        draw["stroke"] = (point, frames.add(point, frames.scale(direction, radius)))
-        _dab(cache, point, face, ray_dir, direction)
+        dabs = [(point, face, ray_dir, direction)]
+        draw["stroke"] = [(point, frames.add(point, frames.scale(direction, radius)))]
+        if mirror:
+            axis = SYMMETRY_AXES[settings["symmetry"]]
+            mirrored = frames.normalize(cache.mirror_vector(direction, axis))
+            if mirrored is not None:
+                dabs.append((mirror[0], mirror[1], mirror[2], mirrored))
+                draw["stroke"].append((mirror[0], frames.add(mirror[0], frames.scale(mirrored, radius))))
+        _dab(cache, dabs)
         return
 
     last = _stroke["last_dab"]
     if last is not None and frames.length(frames.sub(point, last)) < radius * DAB_SPACING:
         return
     _stroke["last_dab"] = point
-    _dab(cache, point, face, ray_dir, None)
+    dabs = [(point, face, ray_dir, None)]
+    if mirror:
+        dabs.append((mirror[0], mirror[1], mirror[2], None))
+    _dab(cache, dabs)
 
 
 def _gather(cache, center, face, ray_dir):
@@ -436,8 +473,16 @@ def _remember(cache, corner):
         before[corner] = list(cache.colors[corner])
 
 
-def _dab(cache, center, face, ray_dir, direction):
-    weighted = _gather(cache, center, face, ray_dir)
+def _dab(cache, dabs):
+    """Apply one dab per (center, face, ray_dir, direction) entry. Where the brush and
+    its mirror overlap (near the symmetry line) each vertex takes the stronger one,
+    so it is painted once, not twice."""
+    best = {}
+    for center, face, ray_dir, direction in dabs:
+        for v, w in _gather(cache, center, face, ray_dir):
+            if v not in best or w > best[v][0]:
+                best[v] = (w, direction)
+    weighted = [(v, wd[0]) for v, wd in best.items()]
     smooth = _stroke["smooth"]
     changed = []
 
@@ -453,7 +498,7 @@ def _dab(cache, center, face, ray_dir, direction):
                             total = frames.add(total, world)
                 targets[v] = frames.normalize(total)
         for v, w in weighted:
-            target = targets.get(v) if smooth else direction
+            target = targets.get(v) if smooth else best[v][1]
             if target is None or w <= 0.0:
                 continue
             # Blend once per vertex in world space, so the UV islands meeting at a

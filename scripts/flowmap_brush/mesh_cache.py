@@ -167,6 +167,9 @@ class MeshCache(object):
         self.arrow_faces = set(range(0, self.num_faces, stride))
 
         self.accel = om.MFnMesh.autoUniformGridParams()
+        self.world_matrix = self.dag.inclusiveMatrix()
+        self.inverse_matrix = self.dag.inclusiveMatrixInverse()
+        self._intersector = None
         self.colors = []
         self.read_colors()
 
@@ -220,6 +223,35 @@ class MeshCache(object):
             return None
         p = hit[0]
         return (p.x, p.y, p.z), hit[2]
+
+    def mirror_point(self, point, axis):
+        """World point mirrored across the object's own plane where `axis` (0/1/2) is 0."""
+        p = om.MPoint(point[0], point[1], point[2]) * self.inverse_matrix
+        p[axis] = -p[axis]
+        p = p * self.world_matrix
+        return (p.x, p.y, p.z)
+
+    def mirror_vector(self, vector, axis):
+        """World direction mirrored the same way as mirror_point."""
+        v = om.MVector(vector[0], vector[1], vector[2]) * self.inverse_matrix
+        v[axis] = -v[axis]
+        v = v * self.world_matrix
+        return (v.x, v.y, v.z)
+
+    def closest_face(self, point):
+        """Closest surface point to a world point as ((x, y, z), face), or None."""
+        try:
+            if self._intersector is None:
+                self._intersector = om.MMeshIntersector()
+                self._intersector.create(self.dag.node(), om.MMatrix())
+            local = om.MPoint(point[0], point[1], point[2]) * self.inverse_matrix
+            hit = self._intersector.getClosestPoint(local)
+        except RuntimeError:
+            return None
+        if hit is None or hit.face < 0:
+            return None
+        p = om.MPoint(hit.point.x, hit.point.y, hit.point.z) * self.world_matrix
+        return (p.x, p.y, p.z), hit.face
 
     def face_verts(self, face):
         return self.corner_vert[self.face_start[face]:self.face_start[face + 1]]
