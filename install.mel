@@ -1,0 +1,11 @@
+// Brush Flow installer: drag this file into the Maya viewport.
+// It registers this folder with Maya, loads the plugin and turns on Auto load.
+
+global proc brushFlowInstallerLocation() {}
+
+{
+    string $where = `whatIs brushFlowInstallerLocation`;
+    string $file = `substitute "^Mel procedure found in: " $where ""`;
+    string $folder = dirname(fromNativePath($file));
+    python("import runpy; runpy.run_path(r'" + $folder + "/tools/install.py', run_name='__main__')");
+}
