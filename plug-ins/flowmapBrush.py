@@ -16,9 +16,26 @@ import maya.api.OpenMayaUI as omui
 import maya.cmds as cmds
 import maya.mel as mel
 
-_SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts")
-if os.path.isdir(_SCRIPTS) and _SCRIPTS not in sys.path:
-    sys.path.append(_SCRIPTS)
+def _add_scripts_path():
+    """Fallback for loading the plugin without the module file.
+
+    Maya executes plugin files without defining __file__, so find this file's folder
+    via the plugin search path instead.
+    """
+    try:
+        import flowmap_brush  # noqa: F401  (already on PYTHONPATH via the module)
+        return
+    except ImportError:
+        pass
+    for folder in os.environ.get("MAYA_PLUG_IN_PATH", "").split(os.pathsep):
+        if os.path.isfile(os.path.join(folder, "flowmapBrush.py")):
+            scripts = os.path.join(os.path.dirname(os.path.normpath(folder)), "scripts")
+            if os.path.isdir(scripts) and scripts not in sys.path:
+                sys.path.append(scripts)
+            return
+
+
+_add_scripts_path()
 
 from flowmap_brush import brush  # noqa: E402
 

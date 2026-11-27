@@ -347,9 +347,21 @@ def on_release(*_):
     refresh_view()
 
 
+def _view_ray(x, y):
+    """World-space ray (MPoint, MVector) through a viewport pixel."""
+    view = omui.M3dView.active3dView()
+    source = om.MPoint()
+    ray = om.MVector()
+    try:
+        view.viewToWorld(int(round(x)), int(round(y)), source, ray)
+    except TypeError:
+        source, ray = view.viewToWorld(int(round(x)), int(round(y)))
+    return source, ray
+
+
 def _sample(x, y):
     cache = _stroke["cache"]
-    source, ray = omui.M3dView.active3dView().viewToWorld(int(round(x)), int(round(y)))
+    source, ray = _view_ray(x, y)
     ray_dir = (ray.x, ray.y, ray.z)
     hit = cache.intersect((source.x, source.y, source.z), ray_dir)
     if hit is None:

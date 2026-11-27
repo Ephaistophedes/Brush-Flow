@@ -47,6 +47,8 @@ def write_face_vertex_colors(shape, faces, verts, colors):
         face_array[i] = faces[i]
         vert_array[i] = verts[i]
     fn.setFaceVertexColors(color_array, face_array, vert_array)
+    # Without this, Viewport 2.0 keeps showing stale vertex colors.
+    fn.updateSurface()
     return True
 
 
@@ -171,11 +173,14 @@ class MeshCache(object):
     def intersect(self, source, direction):
         """Closest ray hit as ((x, y, z), face) in world space, or None."""
         fn = om.MFnMesh(self.dag)
+        src = om.MFloatPoint(source[0], source[1], source[2])
+        ray = om.MFloatVector(direction[0], direction[1], direction[2])
         try:
-            hit = fn.closestIntersection(om.MFloatPoint(source[0], source[1], source[2]),
-                                         om.MFloatVector(direction[0], direction[1], direction[2]),
-                                         om.MSpace.kWorld, 1.0e7, False,
-                                         None, None, False, self.accel, 1.0e-6)
+            try:
+                hit = fn.closestIntersection(src, ray, om.MSpace.kWorld, 1.0e7, False,
+                                             accelParams=self.accel)
+            except TypeError:
+                hit = fn.closestIntersection(src, ray, om.MSpace.kWorld, 1.0e7, False)
         except RuntimeError:
             return None
         if not hit or hit[2] < 0:
