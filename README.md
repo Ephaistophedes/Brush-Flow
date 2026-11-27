@@ -193,7 +193,7 @@ Select the model and open the Attribute Editor (**Ctrl + A**), then click the **
 | Setting | What it does |
 | --- | --- |
 | **Shell Count** | How many layers the fur is drawn with. More looks smoother, fewer is faster. |
-| **Fur Length** | How long the fur is overall. |
+| **Fur Length** | How long the fur is overall, in scene units (0.15 = 0.15 cm). A big model needs a bigger number: type it in, the slider only goes to 1. |
 | **Length From Blue** | How much your painted length counts. 1 = fully, 0 = ignore it. |
 | **Comb Strength** | How far the fur leans the way you combed it. |
 | **Gravity** | Makes the fur droop downward. |
@@ -293,6 +293,7 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 ## 11. Tips and troubleshooting
 
 - **The model is grey, no fur.** Press **6** in the viewport.
+- **I see the fur pattern but nothing sticks out.** Your model is big compared to the fur. Fur Length is in scene units, so on a large model the default 0.15 is too short to see. Type a bigger **Fur Length** (try about 5% of the model's size, e.g. 3 for a sphere 60 units across).
 - **"Select a mesh to paint."** Click your model to select it, then paint.
 - **Nothing happens on some faces.** Those faces have no UVs. Give the model UVs first.
 - **My paint vanished.** Delete the model's history before painting (**Edit > Delete by Type > History**). Maya can rebuild a model with history and wipe the colors.
