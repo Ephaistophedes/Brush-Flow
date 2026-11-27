@@ -102,10 +102,21 @@ def _mode_changed(mode):
     _update_enable()
 
 
+def _brush_setting_changed(key):
+    """The tool changed a setting itself (B + drag radius): save it, move the slider."""
+    value = brush.settings[key]
+    _set(key, value)
+    control = _controls.get(key)
+    if control and cmds.floatSliderGrp(control, exists=True):
+        if value > cmds.floatSliderGrp(control, query=True, maxValue=True):
+            cmds.floatSliderGrp(control, edit=True, maxValue=value)
+        cmds.floatSliderGrp(control, edit=True, value=value)
+
+
 def _update_enable():
     length = brush.settings["mode"] == "length"
     cmds.frameLayout(_controls["length_frame"], edit=True, enable=length)
-    add = brush.settings["length_op"] == "add"
+    add = brush.settings["length_op"] in ("add", "subtract")
     cmds.floatSliderGrp(_controls["flow"], edit=True, enable=add)
     cmds.floatSliderGrp(_controls["value"], edit=True, enable=not add)
 
@@ -133,8 +144,9 @@ def show():
     cmds.separator(style="none", height=4)
     _controls["mesh"] = cmds.text(label="Mesh:", align="left")
     cmds.button(label="Activate Brush", height=34, command=lambda *_: brush.activate())
-    cmds.text(label="LMB paint  |  Shift smooth  |  Ctrl subtract length", align="left",
+    cmds.text(label="LMB paint  |  Shift smooth  |  Ctrl flip add/subtract", align="left",
               font="smallPlainLabelFont")
+    cmds.text(label="B + drag left/right: brush size", align="left", font="smallPlainLabelFont")
 
     cmds.separator(height=8)
     comb = brush.settings["mode"] == "comb"
@@ -143,7 +155,8 @@ def show():
                         columnWidth3=(110, 100, 100),
                         onCommand1=lambda *_: _mode_changed("comb"),
                         onCommand2=lambda *_: _mode_changed("length"))
-    _slider("Radius", "radius", 0.001, 50.0, field_max=100000.0, precision=4)
+    _controls["radius"] = _slider("Radius", "radius", 0.001, max(50.0, brush.settings["radius"]),
+                                  field_max=100000.0, precision=4)
     _slider("Strength", "strength", 0.0, 1.0)
     falloff_menu = cmds.optionMenuGrp(label="Falloff", columnWidth2=(110, 120),
                                       changeCommand=lambda label: _set(
@@ -167,11 +180,14 @@ def show():
                   changeCommand=lambda v: _set("front_only", bool(v)))
 
     _controls["length_frame"] = cmds.frameLayout(label="Length (B)", collapsable=False, marginHeight=4)
-    add = brush.settings["length_op"] == "add"
-    cmds.radioButtonGrp(label="Operation", numberOfRadioButtons=2, labelArray2=("Add", "Replace"),
-                        select=1 if add else 2, columnWidth3=(110, 100, 100),
+    ops = ["add", "subtract", "replace"]
+    op = brush.settings["length_op"]
+    cmds.radioButtonGrp(label="Operation", numberOfRadioButtons=3,
+                        labelArray3=("Add", "Subtract", "Replace"),
+                        select=ops.index(op) + 1 if op in ops else 1, columnWidth4=(110, 60, 80, 80),
                         onCommand1=lambda *_: (_set("length_op", "add"), _update_enable()),
-                        onCommand2=lambda *_: (_set("length_op", "replace"), _update_enable()))
+                        onCommand2=lambda *_: (_set("length_op", "subtract"), _update_enable()),
+                        onCommand3=lambda *_: (_set("length_op", "replace"), _update_enable()))
     _controls["flow"] = _slider("Flow", "length_flow", 0.0, 1.0)
     _controls["value"] = _slider("Value", "length_value", 0.0, 1.0)
     cmds.setParent("..")
@@ -187,6 +203,7 @@ def show():
     cmds.setParent("..")
     cmds.setParent("..")
 
+    brush.settings_changed = _brush_setting_changed
     _update_enable()
     _sync_from_selection()
     cmds.scriptJob(event=("SelectionChanged", _sync_from_selection), parent=WINDOW)

@@ -114,7 +114,7 @@ With **Mode** set to **Comb**, drag across the model. The fur turns to point the
 
 ![Combing](docs/images/comb_fur.gif)
 
-- **Radius**: the brush size.
+- **Radius**: the brush size. You can also hold **B** and drag left or right in the viewport to resize the brush.
 - **Strength**: how strongly each stroke turns the fur. Low strength lets you build up a direction slowly.
 - **Falloff**: how softly the brush fades at its edge (Smooth, Linear, or Constant for a hard edge).
 - **Ctrl + Z** undoes a whole stroke.
@@ -145,7 +145,7 @@ Set **Mode** to **Length**. The window shows the length options:
 
 ![Length mode](docs/images/window_length.png)
 
-There are two ways to paint length.
+There are three ways to paint length.
 
 ### Replace
 
@@ -160,6 +160,10 @@ Drag to make fur **longer**. Hold **Ctrl** and drag to make it **shorter**. **Fl
 ![Add mode](docs/images/window_add.png)
 
 ![Add: grow fur, Ctrl to shorten](docs/images/length_add.gif)
+
+### Subtract
+
+The opposite of Add: drag to make fur **shorter**. Hold **Ctrl** and drag to make it **longer**. **Flow** works the same way.
 
 Combing never changes length, and painting length never changes the direction.
 

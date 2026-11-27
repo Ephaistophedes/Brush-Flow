@@ -1,7 +1,9 @@
 """The flowmap brush tool: a draggerContext that combs R/G and paints B on a mesh.
 
 Comb  (LMB):        corners under the brush turn toward the stroke direction.
-Length (LMB):       B goes up (Add) or toward a value (Replace); Ctrl subtracts in Add.
+Length (LMB):       B goes up (Add), down (Subtract) or toward a value (Replace);
+                    Ctrl flips Add and Subtract.
+B + LMB drag:       left/right changes the brush radius.
 Shift + LMB:        smooth directions (Comb mode) or lengths (Length mode).
 Symmetry X/Y/Z:     every dab is repeated on the other side of the mesh's own axis.
 
@@ -29,7 +31,7 @@ settings = {
     "radius": 1.0,             # world units
     "strength": 0.5,
     "falloff": "smooth",       # "smooth", "linear", "constant"
-    "length_op": "add",        # "add" or "replace"
+    "length_op": "add",        # "add", "subtract" or "replace"
     "length_value": 1.0,
     "length_flow": 0.1,
     "default_length": 1.0,
@@ -45,7 +47,12 @@ draw = {"circle": None, "stroke": None, "arrows": {}}
 
 _cache = None
 _stroke = None
+_resize = None
 _pending = None
+
+# Called as settings_changed(key) when the tool itself changes a setting (B + drag
+# radius), so the tool window can update its slider and saved value.
+settings_changed = None
 
 
 # ---------------------------------------------------------------- mesh helpers
@@ -271,6 +278,7 @@ def activate():
 
 def on_init(*_):
     _ensure_display_node()
+    _install_key_watch()
     shape = selected_mesh()
     if shape:
         get_cache(shape)
@@ -280,10 +288,12 @@ def on_init(*_):
 
 
 def on_finalize(*_):
-    global _stroke
+    global _stroke, _resize
     _stroke = None
+    _resize = None
     draw["circle"] = None
     draw["stroke"] = None
+    _remove_key_watch()
     _delete_display_nodes()
 
 
@@ -299,9 +309,15 @@ def shutdown():
 
 
 def on_press(*_):
-    global _stroke
+    global _stroke, _resize
     _stroke = None
+    _resize = None
     if cmds.draggerContext(CONTEXT_NAME, query=True, button=True) != 1:
+        return
+    if _keys["b"]:
+        x, y = cmds.draggerContext(CONTEXT_NAME, query=True, anchorPoint=True)[:2]
+        _begin_resize(x, y)
+        refresh_view()
         return
     shape = selected_mesh()
     if not shape:
@@ -326,6 +342,11 @@ def on_press(*_):
 
 
 def on_drag(*_):
+    if _resize is not None:
+        x, _y = cmds.draggerContext(CONTEXT_NAME, query=True, dragPoint=True)[:2]
+        _update_resize(x)
+        refresh_view()
+        return
     if _stroke is None:
         return
     x, y = cmds.draggerContext(CONTEXT_NAME, query=True, dragPoint=True)[:2]
@@ -339,7 +360,13 @@ def on_drag(*_):
 
 
 def on_release(*_):
-    global _stroke
+    global _stroke, _resize
+    if _resize is not None:
+        _resize = None
+        draw["circle"] = None
+        om.MGlobal.displayInfo("Flowmap Brush: radius %.4g" % settings["radius"])
+        refresh_view()
+        return
     stroke, _stroke = _stroke, None
     draw["circle"] = None
     draw["stroke"] = None
@@ -349,6 +376,133 @@ def on_release(*_):
         commit(cache, corners, [stroke["before"][c] for c in corners],
                [list(cache.colors[c]) for c in corners])
     refresh_view()
+
+
+# ---------------------------------------------------------------- B + drag resize
+
+RESIZE_DOUBLE_PIXELS = 150.0   # off the mesh: this many pixels doubles/halves the radius
+MIN_RADIUS = 1e-4
+
+_keys = {"b": False}
+_key_watch = None
+
+
+def _qt():
+    try:
+        from PySide2 import QtCore, QtWidgets
+    except ImportError:
+        try:
+            from PySide6 import QtCore, QtWidgets
+        except ImportError:
+            return None, None
+    return QtCore, QtWidgets
+
+
+def _install_key_watch():
+    """Watch the B key while the tool is active. B presses outside text fields are
+    kept from Maya's own B hotkey, which would fight the resize."""
+    global _key_watch
+    if _key_watch is not None:
+        return
+    QtCore, QtWidgets = _qt()
+    app = QtWidgets.QApplication.instance() if QtWidgets else None
+    if app is None:
+        return
+    text_types = (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit,
+                  QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)
+    key_events = (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease, QtCore.QEvent.ShortcutOverride)
+    no_modifiers = QtCore.Qt.NoModifier
+
+    class KeyWatch(QtCore.QObject):
+        def eventFilter(self, obj, event):
+            kind = event.type()
+            if kind == QtCore.QEvent.ApplicationDeactivate:
+                _keys["b"] = False
+                return False
+            if kind not in key_events:
+                return False
+            if event.key() != QtCore.Qt.Key_B:
+                return False
+            if kind == QtCore.QEvent.KeyRelease:
+                if not event.isAutoRepeat():
+                    _keys["b"] = False
+            elif isinstance(QtWidgets.QApplication.focusWidget(), text_types) or \
+                    event.modifiers() != no_modifiers:
+                return False
+            elif kind == QtCore.QEvent.KeyPress:
+                _keys["b"] = True
+            else:
+                event.accept()   # ShortcutOverride: keep B from triggering a hotkey
+            return True
+
+    _key_watch = KeyWatch()
+    app.installEventFilter(_key_watch)
+
+
+def _remove_key_watch():
+    global _key_watch
+    _keys["b"] = False
+    if _key_watch is None:
+        return
+    _QtCore, QtWidgets = _qt()
+    app = QtWidgets.QApplication.instance() if QtWidgets else None
+    if app is not None:
+        app.removeEventFilter(_key_watch)
+    _key_watch = None
+
+
+def _begin_resize(x, y):
+    """B + LMB: dragging right grows the brush, left shrinks it. On the mesh the circle
+    edge follows the cursor; off the mesh the radius scales by drag distance."""
+    global _resize
+    _resize = {"x": x, "radius": max(settings["radius"], MIN_RADIUS), "circle": None, "pixel": None}
+    shape = selected_mesh()
+    if not shape:
+        return
+    cache = get_cache(shape)
+    source, ray = _view_ray(x, y)
+    ray_dir = (ray.x, ray.y, ray.z)
+    hit = cache.intersect((source.x, source.y, source.z), ray_dir)
+    if hit is None:
+        return
+    point, face = hit
+    _resize["circle"] = (point, face, ray_dir)
+    # World size of one pixel at the hit depth: cast the next pixel's ray onto the
+    # plane through the hit that faces the camera (works for ortho views too).
+    n = frames.normalize(ray_dir)
+    source2, ray2 = _view_ray(x + 1, y)
+    d2 = (ray2.x, ray2.y, ray2.z)
+    s2 = (source2.x, source2.y, source2.z)
+    denom = frames.dot(d2, n) if n else 0.0
+    if abs(denom) > 1e-9:
+        q = frames.add(s2, frames.scale(d2, frames.dot(frames.sub(point, s2), n) / denom))
+        pixel = frames.length(frames.sub(q, point))
+        if pixel > 0.0:
+            _resize["pixel"] = pixel
+    _draw_resize(cache)
+
+
+def _update_resize(x):
+    dx = x - _resize["x"]
+    if _resize["pixel"]:
+        radius = _resize["radius"] + dx * _resize["pixel"]
+    else:
+        radius = _resize["radius"] * 2.0 ** (dx / RESIZE_DOUBLE_PIXELS)
+    settings["radius"] = max(radius, MIN_RADIUS)
+    if settings_changed is not None:
+        try:
+            settings_changed("radius")
+        except Exception:
+            pass
+    if _cache is not None:
+        _draw_resize(_cache)
+
+
+def _draw_resize(cache):
+    if _resize["circle"] is None:
+        return
+    point, face, ray_dir = _resize["circle"]
+    draw["circle"] = [_circle(cache, point, face, ray_dir, settings["radius"])]
 
 
 def _view_ray(x, y):
@@ -546,7 +700,9 @@ def _dab(cache, dabs):
                 elif settings["length_op"] == "replace":
                     b = b + (settings["length_value"] - b) * w
                 else:
-                    sign = -1.0 if _stroke["invert"] else 1.0
+                    sign = -1.0 if settings["length_op"] == "subtract" else 1.0
+                    if _stroke["invert"]:
+                        sign = -sign
                     b = b + sign * settings["length_flow"] * w
                 b = frames.clamp01(b)
                 for c in corners:
