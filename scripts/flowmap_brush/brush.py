@@ -1,0 +1,487 @@
+"""The flowmap brush tool: a draggerContext that combs R/G and paints B on a mesh.
+
+Comb  (LMB):        corners under the brush turn toward the stroke direction.
+Length (LMB):       B goes up (Add) or toward a value (Replace); Ctrl subtracts in Add.
+Shift + LMB:        smooth directions (Comb mode) or lengths (Length mode).
+
+During a drag colors are written straight to the mesh. On release one undoable
+`flowmapBrushStroke` command records the before/after values: one Ctrl-Z per stroke.
+"""
+
+import math
+
+import maya.cmds as cmds
+import maya.api.OpenMaya as om
+import maya.api.OpenMayaUI as omui
+
+from . import frames
+from .mesh_cache import COLOR_SET, FLIP_ATTR, MeshCache
+
+CONTEXT_NAME = "flowmapBrushCtx"
+DISPLAY_TYPE = "flowmapBrushDisplay"
+STROKE_CMD = "flowmapBrushStroke"
+STEP_PIXELS = 4.0
+DAB_SPACING = 0.1      # fraction of the radius the brush moves between dabs
+
+settings = {
+    "mode": "comb",            # "comb" or "length"
+    "radius": 1.0,             # world units
+    "strength": 0.5,
+    "falloff": "smooth",       # "smooth", "linear", "constant"
+    "length_op": "add",        # "add" or "replace"
+    "length_value": 1.0,
+    "length_flow": 0.1,
+    "default_length": 1.0,
+    "front_only": True,
+    "show_arrows": True,
+}
+
+# Read by the display node's draw override every viewport refresh.
+draw = {"circle": None, "stroke": None, "arrows": {}}
+
+_cache = None
+_stroke = None
+_pending = None
+
+
+# ---------------------------------------------------------------- mesh helpers
+
+def selected_mesh():
+    """Full path of the first selected non-intermediate mesh shape, or None."""
+    for node in cmds.ls(selection=True, long=True, objectsOnly=True) or []:
+        if cmds.nodeType(node) == "mesh":
+            if not cmds.getAttr(node + ".intermediateObject"):
+                return node
+            continue
+        shapes = cmds.listRelatives(node, shapes=True, noIntermediate=True,
+                                    type="mesh", fullPath=True) or []
+        if shapes:
+            return shapes[0]
+    return None
+
+
+def get_cache(shape):
+    global _cache
+    if _cache is None or _cache.shape != shape or _cache.is_stale():
+        _cache = MeshCache(shape)
+        if _cache.missing_uv_faces:
+            om.MGlobal.displayWarning(
+                "Flowmap Brush: %d face(s) have no usable UVs and will not take a direction."
+                % _cache.missing_uv_faces)
+        rebuild_arrows()
+    _cache.flip = get_flip(shape)
+    return _cache
+
+
+def get_flip(shape):
+    if cmds.attributeQuery(FLIP_ATTR, node=shape, exists=True):
+        return bool(cmds.getAttr(shape + "." + FLIP_ATTR))
+    return False
+
+
+def has_color_set(shape):
+    return COLOR_SET in (cmds.polyColorSet(shape, query=True, allColorSets=True) or [])
+
+
+def _warn_history(shape):
+    history = [h for h in (cmds.listHistory(shape, pruneDagObjects=True) or [])
+               if h != shape and cmds.nodeType(h) not in ("groupId", "groupParts")
+               and "geometryFilter" not in (cmds.nodeType(h, inherited=True) or [])]
+    if history:
+        om.MGlobal.displayWarning(
+            "Flowmap Brush: %s has construction history (%s). If painted colors reset, "
+            "delete non-deformer history first." % (shape.split("|")[-1], history[0]))
+
+
+def _show_colors(shape):
+    cmds.polyColorSet(shape, currentColorSet=True, colorSet=COLOR_SET)
+    cmds.setAttr(shape + ".displayColors", True)
+
+
+def fill_all(shape, color):
+    """Set every corner to `color` as one undoable step."""
+    cache = get_cache(shape)
+    corners = list(range(cache.num_corners))
+    commit(cache, corners, [list(cache.colors[c]) for c in corners], [list(color) for _ in corners])
+
+
+def ensure_color_set(shape):
+    """Create the furFlow set (neutral direction, default length) if it is missing."""
+    if has_color_set(shape):
+        _show_colors(shape)
+        return
+    _warn_history(shape)
+    cmds.undoInfo(openChunk=True, chunkName="Create furFlow color set")
+    try:
+        cmds.polyColorSet(shape, create=True, colorSet=COLOR_SET, representation="RGBA", clamped=True)
+        _show_colors(shape)
+        if _cache is not None and _cache.shape == shape:
+            _cache.read_colors()
+        fill_all(shape, (0.5, 0.5, settings["default_length"], 1.0))
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    om.MGlobal.displayInfo("Flowmap Brush: created color set '%s' on %s." % (COLOR_SET, shape))
+
+
+def reset_color_set(shape):
+    ensure_color_set(shape)
+    fill_all(shape, (0.5, 0.5, settings["default_length"], 1.0))
+    refresh_view()
+
+
+def set_flip(shape, value):
+    """Turn flip green on/off for `shape`, inverting G of every corner (one undo step)."""
+    value = bool(value)
+    if get_flip(shape) == value:
+        return
+    cmds.undoInfo(openChunk=True, chunkName="Flip furFlow green")
+    try:
+        if not cmds.attributeQuery(FLIP_ATTR, node=shape, exists=True):
+            cmds.addAttr(shape, longName=FLIP_ATTR, attributeType="bool", defaultValue=False)
+        cmds.setAttr(shape + "." + FLIP_ATTR, value)
+        if has_color_set(shape):
+            cache = get_cache(shape)
+            corners = list(range(cache.num_corners))
+            before = [list(cache.colors[c]) for c in corners]
+            after = [[c[0], 1.0 - c[1], c[2], c[3]] for c in before]
+            commit(cache, corners, before, after)
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    rebuild_arrows()
+    refresh_view()
+
+
+# ---------------------------------------------------------------- undo plumbing
+
+def commit(cache, corners, before, after):
+    """Record a change through the undoable command (which also applies `after`)."""
+    global _pending
+    _pending = {
+        "shape": cache.shape,
+        "corners": list(corners),
+        "faces": [cache.corner_face[c] for c in corners],
+        "verts": [cache.corner_vert[c] for c in corners],
+        "before": before,
+        "after": after,
+    }
+    getattr(cmds, STROKE_CMD)()
+
+
+def take_pending():
+    global _pending
+    data, _pending = _pending, None
+    return data
+
+
+def apply_record(data, key):
+    """Called by the command on do/redo ("after") and undo ("before")."""
+    if not data:
+        return
+    from .mesh_cache import write_face_vertex_colors
+    colors = data[key]
+    if not cmds.objExists(data["shape"]):
+        return
+    write_face_vertex_colors(data["shape"], data["faces"], data["verts"], colors)
+    if _cache is not None and _cache.shape == data["shape"] and len(_cache.colors) > max(data["corners"] or [0]):
+        touched_faces = set()
+        for corner, color in zip(data["corners"], colors):
+            _cache.colors[corner] = list(color)
+            touched_faces.add(_cache.corner_face[corner])
+        update_arrows(touched_faces)
+    refresh_view()
+
+
+# ---------------------------------------------------------------- display
+
+def refresh_view():
+    try:
+        omui.M3dView.active3dView().refresh(False, True)
+    except Exception:
+        pass
+
+
+def rebuild_arrows():
+    draw["arrows"] = {}
+    if _cache is not None and settings["show_arrows"]:
+        update_arrows(_cache.arrow_faces)
+
+
+def update_arrows(faces):
+    if _cache is None or not settings["show_arrows"]:
+        return
+    arrows = draw["arrows"]
+    for face in faces:
+        if face not in _cache.arrow_faces:
+            continue
+        arrow = _cache.face_arrow(face)
+        if arrow is None:
+            arrows.pop(face, None)
+        else:
+            arrows[face] = arrow
+
+
+def set_show_arrows(value):
+    settings["show_arrows"] = bool(value)
+    rebuild_arrows()
+    refresh_view()
+
+
+def _ensure_display_node():
+    if cmds.ls(type=DISPLAY_TYPE):
+        return
+    cmds.undoInfo(stateWithoutFlush=False)
+    try:
+        shape = cmds.createNode(DISPLAY_TYPE, name="flowmapBrushDisplayShape", skipSelect=True)
+        parent = cmds.listRelatives(shape, parent=True, fullPath=True)
+        if parent:
+            cmds.setAttr(parent[0] + ".hiddenInOutliner", True)
+    finally:
+        cmds.undoInfo(stateWithoutFlush=True)
+
+
+def _delete_display_nodes():
+    nodes = cmds.ls(type=DISPLAY_TYPE, long=True) or []
+    if not nodes:
+        return
+    cmds.undoInfo(stateWithoutFlush=False)
+    try:
+        for node in nodes:
+            parent = cmds.listRelatives(node, parent=True, fullPath=True)
+            cmds.delete(parent or node)
+    finally:
+        cmds.undoInfo(stateWithoutFlush=True)
+
+
+# ---------------------------------------------------------------- tool
+
+def activate():
+    callbacks = dict(pressCommand=on_press, dragCommand=on_drag, releaseCommand=on_release,
+                     initialize=on_init, finalize=on_finalize)
+    if cmds.draggerContext(CONTEXT_NAME, exists=True):
+        cmds.draggerContext(CONTEXT_NAME, edit=True, **callbacks)
+    else:
+        cmds.draggerContext(CONTEXT_NAME, space="screen", cursor="crossHair", undoMode="step",
+                            name=CONTEXT_NAME, **callbacks)
+    cmds.setToolTo(CONTEXT_NAME)
+
+
+def on_init(*_):
+    _ensure_display_node()
+    shape = selected_mesh()
+    if shape:
+        get_cache(shape)
+    else:
+        om.MGlobal.displayWarning("Flowmap Brush: select a mesh to paint.")
+    refresh_view()
+
+
+def on_finalize(*_):
+    global _stroke
+    _stroke = None
+    draw["circle"] = None
+    draw["stroke"] = None
+    _delete_display_nodes()
+
+
+def shutdown():
+    on_finalize()
+    try:
+        if cmds.draggerContext(CONTEXT_NAME, exists=True):
+            if cmds.currentCtx() == CONTEXT_NAME:
+                cmds.setToolTo("selectSuperContext")
+            cmds.deleteUI(CONTEXT_NAME)
+    except Exception:
+        pass
+
+
+def on_press(*_):
+    global _stroke
+    _stroke = None
+    if cmds.draggerContext(CONTEXT_NAME, query=True, button=True) != 1:
+        return
+    shape = selected_mesh()
+    if not shape:
+        om.MGlobal.displayWarning("Flowmap Brush: select a mesh to paint.")
+        return
+    ensure_color_set(shape)
+    cache = get_cache(shape)
+    modifier = cmds.draggerContext(CONTEXT_NAME, query=True, modifier=True)
+    x, y = cmds.draggerContext(CONTEXT_NAME, query=True, anchorPoint=True)[:2]
+    _stroke = {
+        "cache": cache,
+        "smooth": modifier == "shift",
+        "invert": modifier == "ctrl",
+        "before": {},
+        "screen": (x, y),
+        "last_hit": None,
+        "last_dab": None,
+        "direction": None,
+    }
+    _sample(x, y)
+    refresh_view()
+
+
+def on_drag(*_):
+    if _stroke is None:
+        return
+    x, y = cmds.draggerContext(CONTEXT_NAME, query=True, dragPoint=True)[:2]
+    px, py = _stroke["screen"]
+    steps = max(1, int(math.hypot(x - px, y - py) / STEP_PIXELS))
+    for i in range(1, steps + 1):
+        t = i / float(steps)
+        _sample(px + (x - px) * t, py + (y - py) * t)
+    _stroke["screen"] = (x, y)
+    refresh_view()
+
+
+def on_release(*_):
+    global _stroke
+    stroke, _stroke = _stroke, None
+    draw["circle"] = None
+    draw["stroke"] = None
+    if stroke and stroke["before"]:
+        cache = stroke["cache"]
+        corners = sorted(stroke["before"])
+        commit(cache, corners, [stroke["before"][c] for c in corners],
+               [list(cache.colors[c]) for c in corners])
+    refresh_view()
+
+
+def _sample(x, y):
+    cache = _stroke["cache"]
+    source, ray = omui.M3dView.active3dView().viewToWorld(int(round(x)), int(round(y)))
+    ray_dir = (ray.x, ray.y, ray.z)
+    hit = cache.intersect((source.x, source.y, source.z), ray_dir)
+    if hit is None:
+        return
+    point, face = hit
+    radius = max(settings["radius"], 1e-6)
+    frame = cache.face_frames[face]
+    normal = frame[2] if frame else (frames.normalize(frames.scale(ray_dir, -1.0)) or (0.0, 1.0, 0.0))
+    draw["circle"] = (point, normal, radius)
+
+    combing = settings["mode"] == "comb" and not _stroke["smooth"]
+    if combing:
+        last = _stroke["last_hit"]
+        if last is None:
+            _stroke["last_hit"] = point
+            return
+        delta = frames.sub(point, last)
+        if frames.length(delta) < radius * DAB_SPACING:
+            return
+        step = frames.normalize(delta)
+        previous = _stroke["direction"]
+        direction = step
+        if previous is not None:
+            direction = frames.normalize(frames.add(previous, step)) or step
+        _stroke["direction"] = direction
+        _stroke["last_hit"] = point
+        draw["stroke"] = (point, frames.add(point, frames.scale(direction, radius)))
+        _dab(cache, point, face, ray_dir, direction)
+        return
+
+    last = _stroke["last_dab"]
+    if last is not None and frames.length(frames.sub(point, last)) < radius * DAB_SPACING:
+        return
+    _stroke["last_dab"] = point
+    _dab(cache, point, face, ray_dir, None)
+
+
+def _gather(cache, center, face, ray_dir):
+    """(vertex, weight) pairs inside the brush, found by walking the surface from `face`."""
+    radius = max(settings["radius"], 1e-6)
+    strength = settings["strength"]
+    mode = settings["falloff"]
+    front_only = settings["front_only"]
+    start = cache.face_verts(face)
+    seen = set(start)
+    queue = list(start)
+    result = []
+    in_radius = False
+    while queue:
+        v = queue.pop()
+        d = frames.length(frames.sub(cache.points[v], center))
+        if d > radius:
+            continue
+        in_radius = True
+        if front_only and frames.dot(cache.vertex_normals[v], ray_dir) > 0.0:
+            continue
+        result.append((v, strength * frames.falloff(d / radius, mode)))
+        for n in cache.neighbors[v]:
+            if n not in seen:
+                seen.add(n)
+                queue.append(n)
+    if not result and not in_radius:
+        # Brush smaller than the face: paint its nearest corner vertex.
+        nearest = min(start, key=lambda v: frames.length(frames.sub(cache.points[v], center)))
+        result.append((nearest, strength))
+    return result
+
+
+def _remember(cache, corner):
+    before = _stroke["before"]
+    if corner not in before:
+        before[corner] = list(cache.colors[corner])
+
+
+def _dab(cache, center, face, ray_dir, direction):
+    weighted = _gather(cache, center, face, ray_dir)
+    smooth = _stroke["smooth"]
+    changed = []
+
+    if settings["mode"] == "comb":
+        targets = {}
+        if smooth:
+            for v, _w in weighted:
+                total = (0.0, 0.0, 0.0)
+                for u in [v] + cache.neighbors[v]:
+                    for c in cache.vert_corners[u]:
+                        world = cache.corner_world_dir(c)
+                        if world is not None:
+                            total = frames.add(total, world)
+                targets[v] = frames.normalize(total)
+        for v, w in weighted:
+            target = targets.get(v) if smooth else direction
+            if target is None or w <= 0.0:
+                continue
+            for c in cache.vert_corners[v]:
+                frame = cache.face_frames[cache.corner_face[c]]
+                if frame is None:
+                    continue
+                uv = frames.world_to_uv(target, frame)
+                if uv is None:
+                    continue
+                new = frames.blend(cache.corner_uv(c), uv, w)
+                r, g = frames.encode(new, cache.flip)
+                _remember(cache, c)
+                color = cache.colors[c]
+                color[0], color[1] = r, g
+                changed.append(c)
+    else:
+        averages = {}
+        if smooth:
+            for v, _w in weighted:
+                values = [cache.colors[c][2] for u in [v] + cache.neighbors[v] for c in cache.vert_corners[u]]
+                averages[v] = sum(values) / len(values) if values else None
+        for v, w in weighted:
+            if w <= 0.0:
+                continue
+            for c in cache.vert_corners[v]:
+                b = cache.colors[c][2]
+                if smooth:
+                    target = averages.get(v)
+                    if target is None:
+                        continue
+                    b = b + (target - b) * w
+                elif settings["length_op"] == "replace":
+                    b = b + (settings["length_value"] - b) * w
+                else:
+                    sign = -1.0 if _stroke["invert"] else 1.0
+                    b = b + sign * settings["length_flow"] * w
+                _remember(cache, c)
+                cache.colors[c][2] = frames.clamp01(b)
+                changed.append(c)
+
+    if changed:
+        cache.write_corners(changed)
+        update_arrows(set(cache.corner_face[c] for c in changed))

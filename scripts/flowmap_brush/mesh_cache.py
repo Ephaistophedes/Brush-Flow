@@ -1,0 +1,226 @@
+"""One-time read of a mesh for painting: points, corners, UV frames, adjacency, colors.
+
+Colors are per face-vertex ("corner") in the `furFlow` color set, indexed in the same
+order Maya uses for MFnMesh.getVertices(): face by face, corner by corner.
+Plain Python lists only (Maya 2022 has no bundled numpy).
+"""
+
+import math
+
+import maya.api.OpenMaya as om
+
+from . import frames
+
+COLOR_SET = "furFlow"
+FLIP_ATTR = "furFlowFlipGreen"
+UNSET_COLOR = (0.5, 0.5, 1.0, 1.0)
+MAX_ARROWS = 1500
+
+
+def dag_path(shape):
+    sel = om.MSelectionList()
+    sel.add(shape)
+    return sel.getDagPath(0)
+
+
+def matrix_key(dag):
+    m = dag.inclusiveMatrix()
+    return tuple(round(m.getElement(r, c), 9) for r in range(4) for c in range(4))
+
+
+def write_face_vertex_colors(shape, faces, verts, colors):
+    """Write RGBA colors to (face, vertex) corners of the furFlow set on `shape`."""
+    fn = om.MFnMesh(dag_path(shape))
+    if COLOR_SET not in fn.getColorSetNames():
+        return False
+    fn.setCurrentColorSetName(COLOR_SET)
+    count = len(faces)
+    color_array = om.MColorArray()
+    color_array.setLength(count)
+    face_array = om.MIntArray()
+    face_array.setLength(count)
+    vert_array = om.MIntArray()
+    vert_array.setLength(count)
+    for i in range(count):
+        c = colors[i]
+        color_array[i] = om.MColor((c[0], c[1], c[2], c[3]))
+        face_array[i] = faces[i]
+        vert_array[i] = verts[i]
+    fn.setFaceVertexColors(color_array, face_array, vert_array)
+    return True
+
+
+class MeshCache(object):
+    def __init__(self, shape):
+        self.shape = shape
+        self.dag = dag_path(shape)
+        fn = om.MFnMesh(self.dag)
+        self.matrix = matrix_key(self.dag)
+        self.num_verts = fn.numVertices
+        self.num_faces = fn.numPolygons
+        self.uv_set = fn.currentUVSetName()
+        self.flip = False
+
+        self.points = [(p.x, p.y, p.z) for p in fn.getPoints(om.MSpace.kWorld)]
+        self.vertex_normals = [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
+
+        counts, vert_list = fn.getVertices()
+        counts = list(counts)
+        self.corner_vert = list(vert_list)
+        if self.uv_set:
+            us, vs = fn.getUVs(self.uv_set)
+            uv_counts, uv_ids = fn.getAssignedUVs(self.uv_set)
+            uv_counts = list(uv_counts)
+            uv_ids = list(uv_ids)
+        else:
+            us = vs = []
+            uv_counts = [0] * len(counts)
+            uv_ids = []
+
+        self.face_start = []
+        self.corner_face = []
+        self.face_frames = []
+        self.face_centers = []
+        self.vert_corners = [[] for _ in range(self.num_verts)]
+        neighbors = [set() for _ in range(self.num_verts)]
+        missing_uv_faces = 0
+        area_sum = 0.0
+
+        corner = 0
+        uv_pos = 0
+        for face, n in enumerate(counts):
+            self.face_start.append(corner)
+            fverts = self.corner_vert[corner:corner + n]
+            pts = [self.points[v] for v in fverts]
+            if uv_counts[face] == n:
+                fuvs = [(us[i], vs[i]) for i in uv_ids[uv_pos:uv_pos + n]]
+            else:
+                fuvs = None
+            uv_pos += uv_counts[face]
+            frame = frames.face_frame(pts, fuvs)
+            if frame is None:
+                missing_uv_faces += 1
+            self.face_frames.append(frame)
+            cx = sum(p[0] for p in pts) / n
+            cy = sum(p[1] for p in pts) / n
+            cz = sum(p[2] for p in pts) / n
+            self.face_centers.append((cx, cy, cz))
+            for k in range(n):
+                v = fverts[k]
+                self.corner_face.append(face)
+                self.vert_corners[v].append(corner + k)
+                neighbors[v].add(fverts[k - 1])
+                neighbors[v].add(fverts[(k + 1) % n])
+            if n >= 3:
+                for k in range(1, n - 1):
+                    area_sum += 0.5 * frames.length(frames.cross(
+                        frames.sub(pts[k], pts[0]), frames.sub(pts[k + 1], pts[0])))
+            corner += n
+        self.face_start.append(corner)
+        self.num_corners = corner
+        self.neighbors = [list(s) for s in neighbors]
+        self.missing_uv_faces = missing_uv_faces
+
+        xs = [p[0] for p in self.points] or [0.0]
+        ys = [p[1] for p in self.points] or [0.0]
+        zs = [p[2] for p in self.points] or [0.0]
+        self.diagonal = math.sqrt((max(xs) - min(xs)) ** 2 + (max(ys) - min(ys)) ** 2 + (max(zs) - min(zs)) ** 2)
+        mean_face = math.sqrt(area_sum / max(1, self.num_faces))
+        self.arrow_length = mean_face * 0.8 if mean_face > 0 else self.diagonal * 0.01
+
+        stride = max(1, int(math.ceil(self.num_faces / float(MAX_ARROWS))))
+        self.arrow_faces = set(range(0, self.num_faces, stride))
+
+        self.accel = om.MFnMesh.autoUniformGridParams()
+        self.colors = []
+        self.read_colors()
+
+    # ------------------------------------------------------------------ state
+
+    def has_color_set(self):
+        return COLOR_SET in om.MFnMesh(self.dag).getColorSetNames()
+
+    def is_stale(self):
+        try:
+            fn = om.MFnMesh(self.dag)
+            return (fn.numVertices != self.num_verts or fn.numPolygons != self.num_faces
+                    or fn.currentUVSetName() != self.uv_set or matrix_key(self.dag) != self.matrix)
+        except Exception:
+            return True
+
+    def read_colors(self):
+        if not self.has_color_set():
+            self.colors = [list(UNSET_COLOR) for _ in range(self.num_corners)]
+            return
+        array = om.MFnMesh(self.dag).getFaceVertexColors(COLOR_SET, om.MColor(UNSET_COLOR))
+        self.colors = [[c.r, c.g, c.b, c.a] for c in array]
+        if len(self.colors) != self.num_corners:
+            self.colors = [list(UNSET_COLOR) for _ in range(self.num_corners)]
+
+    def write_corners(self, corners):
+        """Push the cached colors of `corners` to the mesh."""
+        if not corners:
+            return
+        write_face_vertex_colors(self.shape,
+                                 [self.corner_face[c] for c in corners],
+                                 [self.corner_vert[c] for c in corners],
+                                 [self.colors[c] for c in corners])
+
+    # ------------------------------------------------------------ queries
+
+    def intersect(self, source, direction):
+        """Closest ray hit as ((x, y, z), face) in world space, or None."""
+        fn = om.MFnMesh(self.dag)
+        try:
+            hit = fn.closestIntersection(om.MFloatPoint(source[0], source[1], source[2]),
+                                         om.MFloatVector(direction[0], direction[1], direction[2]),
+                                         om.MSpace.kWorld, 1.0e7, False,
+                                         None, None, False, self.accel, 1.0e-6)
+        except RuntimeError:
+            return None
+        if not hit or hit[2] < 0:
+            return None
+        p = hit[0]
+        return (p.x, p.y, p.z), hit[2]
+
+    def face_verts(self, face):
+        return self.corner_vert[self.face_start[face]:self.face_start[face + 1]]
+
+    def corner_uv(self, corner):
+        c = self.colors[corner]
+        return frames.decode(c[0], c[1], self.flip)
+
+    def corner_world_dir(self, corner):
+        frame = self.face_frames[self.corner_face[corner]]
+        uv = self.corner_uv(corner)
+        if frame is None or uv is None:
+            return None
+        return frames.uv_to_world(uv, frame)
+
+    def face_arrow(self, face):
+        """Three line segments (shaft + head) for a face's average direction, or None."""
+        frame = self.face_frames[face]
+        if frame is None:
+            return None
+        su = sv = 0.0
+        for c in range(self.face_start[face], self.face_start[face + 1]):
+            uv = self.corner_uv(c)
+            if uv is not None:
+                su += uv[0]
+                sv += uv[1]
+        l = math.hypot(su, sv)
+        if l <= 1e-6:
+            return None
+        world = frames.uv_to_world((su / l, sv / l), frame)
+        if world is None:
+            return None
+        normal = frame[2]
+        size = self.arrow_length
+        base = frames.add(self.face_centers[face], frames.scale(normal, size * 0.05))
+        base = frames.sub(base, frames.scale(world, size * 0.5))
+        tip = frames.add(base, frames.scale(world, size))
+        side = frames.normalize(frames.cross(normal, world)) or (0.0, 0.0, 0.0)
+        back = frames.sub(tip, frames.scale(world, size * 0.35))
+        left = frames.add(back, frames.scale(side, size * 0.2))
+        right = frames.sub(back, frames.scale(side, size * 0.2))
+        return (base, tip, tip, left, tip, right)

@@ -1,0 +1,182 @@
+"""Tool window for the flowmap brush (plain maya.cmds, works in Maya 2022 and 2023)."""
+
+import maya.cmds as cmds
+
+from . import brush
+
+WINDOW = "flowmapBrushWindow"
+OPTION_PREFIX = "flowmapBrush_"
+FALLOFFS = [("Smooth", "smooth"), ("Linear", "linear"), ("Constant", "constant")]
+
+_controls = {}
+
+
+# ---------------------------------------------------------------- settings
+
+def _load_settings():
+    for key, default in brush.settings.items():
+        var = OPTION_PREFIX + key
+        if not cmds.optionVar(exists=var):
+            continue
+        value = cmds.optionVar(query=var)
+        if isinstance(default, bool):
+            brush.settings[key] = bool(value)
+        elif isinstance(default, float):
+            brush.settings[key] = float(value)
+        else:
+            brush.settings[key] = str(value)
+
+
+def _set(key, value):
+    brush.settings[key] = value
+    var = OPTION_PREFIX + key
+    if isinstance(value, bool):
+        cmds.optionVar(intValue=(var, int(value)))
+    elif isinstance(value, float):
+        cmds.optionVar(floatValue=(var, value))
+    else:
+        cmds.optionVar(stringValue=(var, value))
+
+
+def _default_radius():
+    """First time only: 5% of the selected mesh's size."""
+    if cmds.optionVar(exists=OPTION_PREFIX + "radius"):
+        return
+    shape = brush.selected_mesh()
+    if not shape:
+        return
+    box = cmds.exactWorldBoundingBox(shape)
+    size = max(box[3] - box[0], box[4] - box[1], box[5] - box[2])
+    if size > 0:
+        _set("radius", round(size * 0.05, 4))
+
+
+# ---------------------------------------------------------------- actions
+
+def _with_mesh(action):
+    shape = brush.selected_mesh()
+    if not shape:
+        cmds.warning("Flowmap Brush: select a mesh first.")
+        return None
+    return action(shape)
+
+
+def _create(*_):
+    _with_mesh(brush.ensure_color_set)
+
+
+def _reset(*_):
+    def run(shape):
+        answer = cmds.confirmDialog(
+            title="Reset furFlow",
+            message="Reset every direction to neutral and every length to %.2f on %s?\n(Ctrl-Z undoes it.)"
+                    % (brush.settings["default_length"], shape.split("|")[-1]),
+            button=["Reset", "Cancel"], defaultButton="Cancel", cancelButton="Cancel", dismissString="Cancel")
+        if answer == "Reset":
+            brush.reset_color_set(shape)
+    _with_mesh(run)
+
+
+def _flip_changed(value):
+    shape = brush.selected_mesh()
+    if not shape:
+        cmds.warning("Flowmap Brush: select a mesh first.")
+        cmds.checkBox(_controls["flip"], edit=True, value=not value)
+        return
+    brush.set_flip(shape, value)
+
+
+def _sync_from_selection(*_):
+    if not cmds.window(WINDOW, exists=True):
+        return
+    shape = brush.selected_mesh()
+    label = shape.split("|")[-1] if shape else "(no mesh selected)"
+    cmds.text(_controls["mesh"], edit=True, label="Mesh: " + label)
+    cmds.checkBox(_controls["flip"], edit=True, value=brush.get_flip(shape) if shape else False,
+                  enable=bool(shape))
+
+
+def _mode_changed(mode):
+    _set("mode", mode)
+    _update_enable()
+
+
+def _update_enable():
+    length = brush.settings["mode"] == "length"
+    cmds.frameLayout(_controls["length_frame"], edit=True, enable=length)
+    add = brush.settings["length_op"] == "add"
+    cmds.floatSliderGrp(_controls["flow"], edit=True, enable=add)
+    cmds.floatSliderGrp(_controls["value"], edit=True, enable=not add)
+
+
+# ---------------------------------------------------------------- window
+
+def _slider(label, key, minimum, maximum, field_max=None, precision=3):
+    def changed(value):
+        _set(key, float(value))
+    return cmds.floatSliderGrp(label=label, field=True, value=brush.settings[key],
+                               minValue=minimum, maxValue=maximum,
+                               fieldMinValue=minimum, fieldMaxValue=field_max or maximum,
+                               precision=precision, columnWidth3=(110, 60, 160),
+                               changeCommand=changed, dragCommand=changed)
+
+
+def show():
+    _load_settings()
+    _default_radius()
+    if cmds.window(WINDOW, exists=True):
+        cmds.deleteUI(WINDOW)
+    cmds.window(WINDOW, title="Flowmap Brush", widthHeight=(360, 520))
+    cmds.columnLayout(adjustableColumn=True, rowSpacing=6, columnAttach=("both", 8))
+
+    cmds.separator(style="none", height=4)
+    _controls["mesh"] = cmds.text(label="Mesh:", align="left")
+    cmds.button(label="Activate Brush", height=34, command=lambda *_: brush.activate())
+    cmds.text(label="LMB paint  |  Shift smooth  |  Ctrl subtract length", align="left",
+              font="smallPlainLabelFont")
+
+    cmds.separator(height=8)
+    comb = brush.settings["mode"] == "comb"
+    cmds.radioButtonGrp(label="Mode", numberOfRadioButtons=2,
+                        labelArray2=("Comb (R/G)", "Length (B)"), select=1 if comb else 2,
+                        columnWidth3=(110, 100, 100),
+                        onCommand1=lambda *_: _mode_changed("comb"),
+                        onCommand2=lambda *_: _mode_changed("length"))
+    _slider("Radius", "radius", 0.001, 50.0, field_max=100000.0, precision=4)
+    _slider("Strength", "strength", 0.0, 1.0)
+    falloff_menu = cmds.optionMenuGrp(label="Falloff", columnWidth2=(110, 120),
+                                      changeCommand=lambda label: _set(
+                                          "falloff", dict(FALLOFFS)[label]))
+    for label, _value in FALLOFFS:
+        cmds.menuItem(label=label)
+    current = [v for _l, v in FALLOFFS].index(brush.settings["falloff"]) if \
+        brush.settings["falloff"] in [v for _l, v in FALLOFFS] else 0
+    cmds.optionMenuGrp(falloff_menu, edit=True, select=current + 1)
+    cmds.checkBox(label="Front faces only", value=brush.settings["front_only"],
+                  changeCommand=lambda v: _set("front_only", bool(v)))
+
+    _controls["length_frame"] = cmds.frameLayout(label="Length (B)", collapsable=False, marginHeight=4)
+    add = brush.settings["length_op"] == "add"
+    cmds.radioButtonGrp(label="Operation", numberOfRadioButtons=2, labelArray2=("Add", "Replace"),
+                        select=1 if add else 2, columnWidth3=(110, 100, 100),
+                        onCommand1=lambda *_: (_set("length_op", "add"), _update_enable()),
+                        onCommand2=lambda *_: (_set("length_op", "replace"), _update_enable()))
+    _controls["flow"] = _slider("Flow", "length_flow", 0.0, 1.0)
+    _controls["value"] = _slider("Value", "length_value", 0.0, 1.0)
+    cmds.setParent("..")
+
+    cmds.frameLayout(label="Color set (furFlow)", collapsable=False, marginHeight=4)
+    _slider("Default length", "default_length", 0.0, 1.0)
+    _controls["flip"] = cmds.checkBox(label="Flip green (G = -V)", changeCommand=_flip_changed)
+    cmds.checkBox(label="Show direction arrows", value=brush.settings["show_arrows"],
+                  changeCommand=lambda v: (_set("show_arrows", bool(v)), brush.set_show_arrows(v)))
+    cmds.rowLayout(numberOfColumns=2, adjustableColumn=2, columnWidth2=(170, 170))
+    cmds.button(label="Create color set", command=_create)
+    cmds.button(label="Reset color set...", command=_reset)
+    cmds.setParent("..")
+    cmds.setParent("..")
+
+    _update_enable()
+    _sync_from_selection()
+    cmds.scriptJob(event=("SelectionChanged", _sync_from_selection), parent=WINDOW)
+    cmds.showWindow(WINDOW)
