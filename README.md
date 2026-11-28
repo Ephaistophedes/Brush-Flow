@@ -17,13 +17,14 @@ Works in **Maya 2022 and 2023**. Nothing else to install.
 3. [Add the fur material](#3-add-the-fur-material)
 4. [Comb the fur](#4-comb-the-fur)
 5. [Smooth](#5-smooth)
-6. [Paint fur length](#6-paint-fur-length)
-7. [Paint fur density](#7-paint-fur-density)
-8. [The rest of the brush window](#8-the-rest-of-the-brush-window)
-9. [Fur material settings](#9-fur-material-settings)
-10. [Debug views](#10-debug-views)
-11. [Bake the fur pattern to an image](#11-bake-the-fur-pattern-to-an-image)
-12. [Tips and troubleshooting](#12-tips-and-troubleshooting)
+6. [Paint both sides at once](#6-paint-both-sides-at-once)
+7. [Paint fur length](#7-paint-fur-length)
+8. [Paint fur density](#8-paint-fur-density)
+9. [The rest of the brush window](#9-the-rest-of-the-brush-window)
+10. [Fur material settings](#10-fur-material-settings)
+11. [Debug views](#11-debug-views)
+12. [Bake the fur pattern to an image](#12-bake-the-fur-pattern-to-an-image)
+13. [Tips and troubleshooting](#13-tips-and-troubleshooting)
 
 ---
 
@@ -140,7 +141,24 @@ In Length mode, Shift + drag smooths the lengths instead. In Density mode it smo
 
 ---
 
-## 6. Paint fur length
+## 6. Paint both sides at once
+
+Set **Symmetry** in the brush window to the axis your model is mirrored across: **X** for most characters and animals (left and right), **Y** for top and bottom, **Z** for front and back.
+
+Now every stroke paints the other side too. A second brush circle shows where the mirror side lands. It works in every mode: Comb, Length, Density and Shift smoothing.
+
+- **Combing is mirrored.** Comb the left cheek back toward the ear and the right cheek gets combed back toward its ear too.
+- **The middle line lies flat.** Where the two brushes meet, like down a spine, the fur points along the middle line instead of to one side.
+- **Still one Ctrl + Z.** Undo removes both sides of the stroke.
+- **Only one side is painted?** The mirror side only paints where the model actually has surface. On a lopsided model, the parts with no match on the other side only get your side.
+
+Symmetry mirrors across the model's own center, not the world's. If the mirror circle lands in the wrong place, see [Tips and troubleshooting](#13-tips-and-troubleshooting).
+
+Set it back to **Off** to paint one side only.
+
+---
+
+## 7. Paint fur length
 
 Set **Mode** to **Length**. The window shows the length options:
 
@@ -170,7 +188,7 @@ Combing never changes length, and painting length never changes the direction.
 
 ---
 
-## 7. Paint fur density
+## 8. Paint fur density
 
 Density decides **how many hairs grow** in a spot. Length makes every hair shorter; density removes hairs, so the ones that stay keep their full length. Use it for thin fur on the belly, sparse patches, or bald spots.
 
@@ -199,13 +217,13 @@ Combing and length never change density, and painting density never changes them
 
 ---
 
-## 8. The rest of the brush window
+## 9. The rest of the brush window
 
 ![The brush window](docs/images/window.png)
 
 | Setting | What it does |
 | --- | --- |
-| **Symmetry** | Paints both sides at once. Pick **X**, **Y** or **Z** for the axis the model is mirrored across (X for most characters). A second brush circle shows where the mirror side lands, and combing is mirrored too, so fur on the left cheek and the right cheek both point backwards. It uses the model's own axis, so the model's pivot needs to sit on its middle line. |
+| **Symmetry** | Paints both sides at once (Off, X, Y or Z). See [Paint both sides at once](#6-paint-both-sides-at-once). |
 | **Front faces only** | Only paints the side of the model facing you. Leave it on so you don't paint through to the back. |
 | **Default length** | The fur length a model starts with, and what **Reset** goes back to. |
 | **Flip green** | Only needed if a game engine or renderer shows your fur pointing the wrong way up or down. Ticking it flips the whole model; the fur in Maya stays the same. Leave it off otherwise. |
@@ -217,7 +235,7 @@ Combing and length never change density, and painting density never changes them
 
 ---
 
-## 9. Fur material settings
+## 10. Fur material settings
 
 Select the model and open the Attribute Editor (**Ctrl + A**), then click the **GLSLShader** tab. All the fur settings are there. Drag any slider and the fur updates right away.
 
@@ -280,7 +298,7 @@ Ideas: for **clumps**, set Layer 3 to **Cells** on **Multiply** with a low Scale
 
 | Setting | What it does |
 | --- | --- |
-| **Use Density Map** | Thins the fur where you painted density (see [Paint fur density](#7-paint-fur-density)). Set **Color1** to **furDensity** first. |
+| **Use Density Map** | Thins the fur where you painted density (see [Paint fur density](#8-paint-fur-density)). Set **Color1** to **furDensity** first. |
 
 ### Color
 
@@ -302,7 +320,7 @@ Ideas: for **clumps**, set Layer 3 to **Cells** on **Multiply** with a low Scale
 
 ---
 
-## 10. Debug views
+## 11. Debug views
 
 At the bottom of the fur settings, **Debug > View** switches what the model shows:
 
@@ -316,7 +334,7 @@ In Noise Pattern, white = full-length fur and black = bare skin. Painted density
 
 ---
 
-## 11. Bake the fur pattern to an image
+## 12. Bake the fur pattern to an image
 
 To use the fur pattern somewhere else (another renderer, a game engine), save it as an image:
 
@@ -337,7 +355,7 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 
 ---
 
-## 12. Tips and troubleshooting
+## 13. Tips and troubleshooting
 
 - **The model is grey, no fur.** Press **6** in the viewport.
 - **I see the fur pattern but nothing sticks out.** Your model is big compared to the fur. Fur Length is in scene units, so on a large model the default 0.15 is too short to see. Type a bigger **Fur Length** (try about 5% of the model's size, e.g. 3 for a sphere 60 units across).
@@ -345,6 +363,7 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 - **Nothing happens on some faces.** Those faces have no UVs. Give the model UVs first.
 - **My paint vanished.** Delete the model's history before painting (**Edit > Delete by Type > History**). Maya can rebuild a model with history and wipe the colors.
 - **Changed the model's shape or UVs?** Click **Activate Brush** again.
+- **The symmetry circle lands in the wrong place.** Symmetry mirrors across the model's own center, and that center isn't on the model's middle line. Move the model so its middle line sits on the world's center line (X = 0 for X symmetry), click **Modify > Freeze Transformations**, then click **Activate Brush** again. After that you can move the model anywhere.
 - **Moved the Brush Flow folder?** Drag `install.mel` into Maya again.
 
 ---
@@ -356,6 +375,7 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 - Density lives in a second per face-vertex set, `furDensity`, stored as grey (r = g = b = density, 0–1). The shader reads it on `TEXCOORD1` (Maya 2023 offers no slot for a `COLOR1` stream; it lists this one as Color1, set to `color:furDensity`). A strand is dropped where `fract(strandSeed * 256) >= density`. Using the seed's low bits keeps thinning independent of Length Variation. With no Strands layer, height is multiplied by density instead.
 - The fur material is `shaders/furFlowShell.ogsfx`, generated by `tools/make_fur_shader.py` (one pass per shell, up to 32). After regenerating, click the Reload icon next to Shader File; Maya caches shaders by path.
 - The bake uses the same integer hash as the shader (`scripts/flowmap_brush/fur_noise.py`), so they match pixel for pixel. From a script: `from flowmap_brush import fur_bake; fur_bake.bake_node("GLSLShader1", "C:/tmp/noise.png", 1024, bits=16)`. Add `density_mesh="|pSphere1|pSphereShape1"` to bake that mesh's density (UVs drawn by `uv_raster.py`, faces fan-triangulated).
+- Symmetry mirrors in object space (the shape's local X, Y or Z = 0 plane). The mirror dab is centered on the closest surface point to the mirrored hit (`MMeshIntersector`) and skipped if that point is farther than the brush radius. The stroke direction and the front-faces ray are mirrored with it. Where the two dabs overlap, a vertex takes the larger weight and combs toward the weight-mixed sum of both directions.
 - `install.mel` runs `tools/install.py`, which writes `Documents/maya/modules/flowmapBrush.mod` pointing at this folder and turns on Auto load.
 - Tests: `python tests/test_frames.py`, `python tests/test_fur_noise.py` and `python tests/test_uv_raster.py`.
 - Not tried yet: painting on skinned meshes.
