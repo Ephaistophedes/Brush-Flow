@@ -176,6 +176,10 @@ def _add_menu():
     cmds.menuItem(label="Bake Fur Noise...", parent=MENU_NAME,
                   annotation="Bake a furFlowShell shader's noise layers to a tileable PNG",
                   command="from flowmap_brush import fur_bake; fur_bake.show()", sourceType="python")
+    cmds.menuItem(divider=True, parent=MENU_NAME)
+    cmds.menuItem(label="Check for Updates...", parent=MENU_NAME,
+                  annotation="Get the latest Brush Flow from GitHub and reload it",
+                  command="from flowmap_brush import updater; updater.check()", sourceType="python")
 
 
 def _remove_menu():

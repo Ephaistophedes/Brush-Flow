@@ -25,6 +25,7 @@ Works in **Maya 2022 and 2023**. Nothing else to install.
 11. [Debug views](#11-debug-views)
 12. [Bake the fur pattern to an image](#12-bake-the-fur-pattern-to-an-image)
 13. [Tips and troubleshooting](#13-tips-and-troubleshooting)
+14. [Get updates](#14-get-updates)
 
 ---
 
@@ -375,6 +376,14 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 - **B + drag doesn't resize the brush.** Click in the viewport first so Maya isn't typing into a text box, then hold **B** and drag. While the brush is active it takes over the **B** key, so Maya's own B shortcut does nothing until you switch tools.
 - **Moved the Brush Flow folder?** Drag `install.mel` into Maya again.
 
+## 14. Get updates
+
+Click **Flowmap > Check for Updates...** at the top of Maya. Brush Flow asks GitHub whether there's a newer version. If there is, it tells you what changed and asks before updating. Click **Update** and it downloads the new files into your Brush Flow folder and reloads itself, so you don't need to restart Maya.
+
+- Updating clears Maya's undo history, so finish what you want to undo first.
+- If it says **Restart Maya**, the new files are already in place; they start working the next time you open Maya.
+- If it can't reach GitHub, check your internet connection, or download Brush Flow again from GitHub and drag `install.mel` into Maya.
+
 ---
 
 <details>
@@ -386,6 +395,7 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 - The bake uses the same integer hash as the shader (`scripts/flowmap_brush/fur_noise.py`), so they match pixel for pixel. From a script: `from flowmap_brush import fur_bake; fur_bake.bake_node("GLSLShader1", "C:/tmp/noise.png", 1024, bits=16)`. Add `density_mesh="|pSphere1|pSphereShape1"` to bake that mesh's density (UVs drawn by `uv_raster.py`, faces fan-triangulated).
 - Symmetry mirrors in object space (the shape's local X, Y or Z = 0 plane). The mirror dab is centered on the closest surface point to the mirrored hit (`MMeshIntersector`) and skipped if that point is farther than the brush radius. The stroke direction and the front-faces ray are mirrored with it. Where the two dabs overlap, a vertex takes the larger weight and combs toward the weight-mixed sum of both directions.
 - B + drag resize: while the tool is active, a Qt application event filter tracks the B key and swallows it (KeyPress and ShortcutOverride) outside text fields, so Maya's own B hotkey doesn't fire. Starting a drag on the mesh changes the radius by the world size of one pixel at the hit, so the circle's edge follows the cursor. Off the mesh, the radius doubles every 150 px. The new radius is saved to the `flowmapBrush_radius` optionVar.
+- Check for Updates (`scripts/flowmap_brush/updater.py`): if the install folder is a git clone it fetches `origin/main` and fast-forwards (refusing when tracked files have uncommitted changes). Otherwise it compares the latest commit from the GitHub API with `.brushflow_commit`, downloads the branch zip and overwrites only the files whose content differs (files removed upstream are left alone). Then it flushes undo, unloads the plugin, drops the `flowmap_brush` modules, loads the plugin again and reloads any `furFlowShell.ogsfx` GLSLShader nodes.
 - `install.mel` runs `tools/install.py`, which writes `Documents/maya/modules/flowmapBrush.mod` pointing at this folder and turns on Auto load.
 - Tests: `python tests/test_frames.py`, `python tests/test_fur_noise.py` and `python tests/test_uv_raster.py`.
 - Not tried yet: painting on skinned meshes.
