@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 from flowmap_brush import fur_noise  # noqa: E402
 
-MAX_SHELLS = 32
+MAX_SHELLS = 128
 OUT = os.path.join(ROOT, "shaders", "furFlowShell.ogsfx")
 
 _order = [0]
