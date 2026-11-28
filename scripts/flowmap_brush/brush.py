@@ -3,7 +3,7 @@
 Comb  (LMB):        corners under the brush turn toward the stroke direction.
 Length (LMB):       B goes up (Add), down (Subtract) or toward a value (Replace);
                     Ctrl flips Add and Subtract.
-Density (LMB):      like Length, but paints the separate furDensity color set
+Density (LMB):      like Length, but paints the separate density color set
                     (1 = every strand, 0 = bare skin).
 B + LMB drag:       left/right changes the brush radius.
 Shift + LMB:        smooth directions (Comb mode), lengths or densities.
@@ -20,7 +20,7 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaUI as omui
 
 from . import frames
-from .mesh_cache import COLOR_SET, DENSITY_SET, FLIP_ATTR, MeshCache
+from .mesh_cache import FLIP_ATTR, MeshCache, density_set, flow_set
 
 CONTEXT_NAME = "flowmapBrushCtx"
 DISPLAY_TYPE = "flowmapBrushDisplay"
@@ -59,6 +59,9 @@ _pending = None
 # Called as settings_changed(key) when the tool itself changes a setting (B + drag
 # radius), so the tool window can update its slider and saved value.
 settings_changed = None
+# Called as color_sets_changed(shape) after the brush creates a color set, so the tool
+# window can list it in its Flow set / Density set menus.
+color_sets_changed = None
 
 
 # ---------------------------------------------------------------- mesh helpers
@@ -86,6 +89,8 @@ def get_cache(shape):
                 "Flowmap Brush: %d face(s) have no usable UVs and will not take a direction."
                 % _cache.missing_uv_faces)
         rebuild_arrows()
+    elif _cache.update_set_names():
+        rebuild_arrows()
     _cache.flip = get_flip(shape)
     return _cache
 
@@ -96,13 +101,30 @@ def get_flip(shape):
     return False
 
 
-def has_color_set(shape, color_set=COLOR_SET):
+def has_color_set(shape, color_set=None):
+    """Does `shape` have `color_set` (default: its flow set)?"""
+    color_set = color_set or flow_set(shape)
     return color_set in (cmds.polyColorSet(shape, query=True, allColorSets=True) or [])
 
 
-def painted_set():
-    """The color set the current mode paints."""
-    return DENSITY_SET if settings["mode"] == "density" else COLOR_SET
+def painted_set(shape=None):
+    """The color set the current mode paints on `shape` (default: the selected mesh)."""
+    shape = shape or selected_mesh()
+    return density_set(shape) if settings["mode"] == "density" else flow_set(shape)
+
+
+def _sets_changed(shape):
+    """A color set was just created: point the mesh's fur shader at it, update the window."""
+    try:
+        from . import fur_material
+        fur_material.apply_sets(shape)
+    except Exception as error:
+        om.MGlobal.displayWarning("Flowmap Brush: couldn't update the fur shader's streams: %s" % error)
+    if color_sets_changed is not None:
+        try:
+            color_sets_changed(shape)
+        except Exception:
+            pass
 
 
 def _warn_history(shape):
@@ -116,10 +138,10 @@ def _warn_history(shape):
 
 
 def _show_colors(shape):
-    """Display the set the current mode paints (furFlow if furDensity is missing)."""
-    color_set = painted_set()
+    """Display the set the current mode paints (the flow set if the density set is missing)."""
+    color_set = painted_set(shape)
     if not has_color_set(shape, color_set):
-        color_set = COLOR_SET
+        color_set = flow_set(shape)
     if has_color_set(shape, color_set):
         cmds.polyColorSet(shape, currentColorSet=True, colorSet=color_set)
     cmds.setAttr(shape + ".displayColors", True)
@@ -127,35 +149,38 @@ def _show_colors(shape):
 
 def show_painted_set(shape):
     """Called when the mode changes, so the viewport shows what is being painted."""
-    if shape and (has_color_set(shape) or has_color_set(shape, DENSITY_SET)):
+    if shape and (has_color_set(shape) or has_color_set(shape, density_set(shape))):
         _show_colors(shape)
         refresh_view()
 
 
-def fill_all(shape, color, color_set=COLOR_SET):
-    """Set every corner of `color_set` to `color` as one undoable step."""
+def fill_all(shape, color, color_set=None):
+    """Set every corner of `color_set` (default: the flow set) to `color` as one undoable step."""
     cache = get_cache(shape)
+    color_set = color_set or cache.flow_set
     colors = cache.colors_for(color_set)
     corners = list(range(cache.num_corners))
     commit(cache, corners, [list(colors[c]) for c in corners], [list(color) for _ in corners], color_set)
 
 
 def ensure_color_set(shape):
-    """Create the furFlow set (neutral direction, default length) if it is missing."""
-    if has_color_set(shape):
+    """Create the flow set (neutral direction, default length) if it is missing."""
+    name = flow_set(shape)
+    if has_color_set(shape, name):
         _show_colors(shape)
         return
     _warn_history(shape)
-    cmds.undoInfo(openChunk=True, chunkName="Create furFlow color set")
+    cmds.undoInfo(openChunk=True, chunkName="Create %s color set" % name)
     try:
-        cmds.polyColorSet(shape, create=True, colorSet=COLOR_SET, representation="RGBA", clamped=True)
+        cmds.polyColorSet(shape, create=True, colorSet=name, representation="RGBA", clamped=True)
         _show_colors(shape)
         if _cache is not None and _cache.shape == shape:
             _cache.read_colors()
         fill_all(shape, (0.5, 0.5, settings["default_length"], 1.0))
     finally:
         cmds.undoInfo(closeChunk=True)
-    om.MGlobal.displayInfo("Flowmap Brush: created color set '%s' on %s." % (COLOR_SET, shape))
+    om.MGlobal.displayInfo("Flowmap Brush: created color set '%s' on %s." % (name, shape))
+    _sets_changed(shape)
 
 
 def reset_color_set(shape):
@@ -170,26 +195,28 @@ def _density_color(value):
 
 
 def ensure_density_set(shape):
-    """Create the furDensity set (filled with the default density) if it is missing."""
-    if has_color_set(shape, DENSITY_SET):
+    """Create the density set (filled with the default density) if it is missing."""
+    name = density_set(shape)
+    if has_color_set(shape, name):
         _show_colors(shape)
         return
     _warn_history(shape)
-    cmds.undoInfo(openChunk=True, chunkName="Create furDensity color set")
+    cmds.undoInfo(openChunk=True, chunkName="Create %s color set" % name)
     try:
-        cmds.polyColorSet(shape, create=True, colorSet=DENSITY_SET, representation="RGBA", clamped=True)
+        cmds.polyColorSet(shape, create=True, colorSet=name, representation="RGBA", clamped=True)
         _show_colors(shape)
         if _cache is not None and _cache.shape == shape:
             _cache.read_colors()
-        fill_all(shape, _density_color(settings["default_density"]), DENSITY_SET)
+        fill_all(shape, _density_color(settings["default_density"]), name)
     finally:
         cmds.undoInfo(closeChunk=True)
-    om.MGlobal.displayInfo("Flowmap Brush: created color set '%s' on %s." % (DENSITY_SET, shape))
+    om.MGlobal.displayInfo("Flowmap Brush: created color set '%s' on %s." % (name, shape))
+    _sets_changed(shape)
 
 
 def reset_density_set(shape):
     ensure_density_set(shape)
-    fill_all(shape, _density_color(settings["default_density"]), DENSITY_SET)
+    fill_all(shape, _density_color(settings["default_density"]), density_set(shape))
     refresh_view()
 
 
@@ -198,7 +225,7 @@ def set_flip(shape, value):
     value = bool(value)
     if get_flip(shape) == value:
         return
-    cmds.undoInfo(openChunk=True, chunkName="Flip furFlow green")
+    cmds.undoInfo(openChunk=True, chunkName="Flip flowmap green")
     try:
         if not cmds.attributeQuery(FLIP_ATTR, node=shape, exists=True):
             cmds.addAttr(shape, longName=FLIP_ATTR, attributeType="bool", defaultValue=False)
@@ -217,12 +244,12 @@ def set_flip(shape, value):
 
 # ---------------------------------------------------------------- undo plumbing
 
-def commit(cache, corners, before, after, color_set=COLOR_SET):
+def commit(cache, corners, before, after, color_set=None):
     """Record a change through the undoable command (which also applies `after`)."""
     global _pending
     _pending = {
         "shape": cache.shape,
-        "color_set": color_set,
+        "color_set": color_set or cache.flow_set,
         "corners": list(corners),
         "faces": [cache.corner_face[c] for c in corners],
         "verts": [cache.corner_vert[c] for c in corners],
@@ -244,18 +271,20 @@ def apply_record(data, key):
         return
     from .mesh_cache import write_face_vertex_colors
     colors = data[key]
-    color_set = data.get("color_set", COLOR_SET)
+    color_set = data.get("color_set") or flow_set(data["shape"])
     if not cmds.objExists(data["shape"]):
         return
     write_face_vertex_colors(data["shape"], data["faces"], data["verts"], colors, color_set)
-    if _cache is not None and _cache.shape == data["shape"]:
+    # A record from before the flow/density set was switched writes a set the cache doesn't hold.
+    if (_cache is not None and _cache.shape == data["shape"]
+            and color_set in (_cache.flow_set, _cache.density_set)):
         cached = _cache.colors_for(color_set)
         if len(cached) > max(data["corners"] or [0]):
             touched_faces = set()
             for corner, color in zip(data["corners"], colors):
                 cached[corner] = list(color)
                 touched_faces.add(_cache.corner_face[corner])
-            if color_set == COLOR_SET:
+            if color_set == _cache.flow_set:
                 update_arrows(touched_faces)
     refresh_view()
 
@@ -391,7 +420,7 @@ def on_press(*_):
         "cache": cache,
         "smooth": modifier == "shift",
         "invert": modifier == "ctrl",
-        "color_set": painted_set(),
+        "color_set": painted_set(shape),
         "before": {},
         "screen": (x, y),
         "last_hit": None,
@@ -760,7 +789,7 @@ def _dab(cache, dabs):
 
     if changed:
         cache.write_corners(changed, _stroke["color_set"])
-        if _stroke["color_set"] == COLOR_SET:
+        if _stroke["color_set"] == cache.flow_set:
             update_arrows(set(cache.corner_face[c] for c in changed))
 
 

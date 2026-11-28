@@ -1,9 +1,10 @@
 """Brush window > Assign Fur Material: put the furFlowShell GLSL shader on the selected mesh.
 
 Does in one click what README section 3 walks through by hand: makes a GLSLShader node that
-loads shaders/furFlowShell.ogsfx, assigns it, points its Color0 stream at furFlow
-(and Color1 at furDensity when the mesh has one) and switches the viewport to
-textured view so the fur draws.
+loads shaders/furFlowShell.ogsfx, assigns it, points its Color0 stream at the mesh's
+flow color set (and Color1 at its density set when it has one) and switches the
+viewport to textured view so the fur draws. apply_sets() re-points those Surface Data
+streams when a different set is picked in the brush window.
 
 GLSLShader only adds the "<stream>_Source" attributes after the effect has drawn
 once, so the stream hook-up waits for the viewport and retries on idle.
@@ -16,10 +17,14 @@ import maya.api.OpenMaya as om
 
 from . import brush
 from .fur_bake import SHADER_FILE, fur_shaders
-from .mesh_cache import COLOR_SET, DENSITY_SET
+from .mesh_cache import density_set, flow_set
 
-STREAMS = (("Color0_Source", COLOR_SET), ("Color1_Source", DENSITY_SET))
 RETRIES = 30
+
+
+def _streams(shape):
+    """(GLSLShader stream attribute, color set) pairs for `shape`'s picked sets."""
+    return (("Color0_Source", flow_set(shape)), ("Color1_Source", density_set(shape)))
 
 
 def shader_path():
@@ -48,21 +53,24 @@ def _textured_view():
 def _hook_streams(node, shape, tries=RETRIES):
     if not cmds.objExists(node) or not cmds.objExists(shape):
         return
-    if not cmds.attributeQuery(STREAMS[0][0], node=node, exists=True):
+    streams = _streams(shape)
+    if not cmds.attributeQuery(streams[0][0], node=node, exists=True):
         if tries > 0:
             cmds.refresh(force=True)
             cmds.evalDeferred(lambda: _hook_streams(node, shape, tries - 1), lowestPriority=True)
         else:
             om.MGlobal.displayWarning(
                 "Flowmap Brush: %s has no Color0 slot yet. Press 6 in the viewport, then click "
-                "Assign Fur Material again (or set Surface Data > Color0 to furFlow by hand)." % node)
+                "Assign Fur Material again (or set Surface Data > Color0 to %s by hand)."
+                % (node, streams[0][1]))
         return
     hooked = []
-    for attr, color_set in STREAMS:
+    density = streams[1][1]
+    for attr, color_set in streams:
         if brush.has_color_set(shape, color_set) and cmds.attributeQuery(attr, node=node, exists=True):
             cmds.setAttr(node + "." + attr, "color:" + color_set, type="string")
             hooked.append(color_set)
-    if DENSITY_SET in hooked and cmds.attributeQuery("UseDensityMap", node=node, exists=True):
+    if density in hooked and cmds.attributeQuery("UseDensityMap", node=node, exists=True):
         cmds.setAttr(node + ".UseDensityMap", True)
     cmds.refresh(force=True)
     om.MGlobal.displayInfo("Flowmap Brush: %s is on %s, reading %s."
@@ -81,12 +89,23 @@ def assign(shape):
     brush.ensure_color_set(shape)
     node = _assigned_fur_shader(shape)
     if node is None:
+        selection = cmds.ls(selection=True, long=True) or []
         node = cmds.shadingNode("GLSLShader", asShader=True, name="furFlowShell1")
         engine = cmds.sets(renderable=True, noSurfaceShader=True, empty=True, name=node + "SG")
         cmds.connectAttr(node + ".outColor", engine + ".surfaceShader", force=True)
         cmds.setAttr(node + ".shader", path, type="string")
         transform = cmds.listRelatives(shape, parent=True, fullPath=True)[0]
         cmds.sets(transform, edit=True, forceElement=engine)
+        # shadingNode selects the new shader; keep the mesh selected for the brush window.
+        cmds.select(selection or transform, replace=True)
     _textured_view()
     _hook_streams(node, shape)
+    return node
+
+
+def apply_sets(shape):
+    """Point the fur shader already on `shape` (if any) at its picked color sets."""
+    node = _assigned_fur_shader(shape)
+    if node is not None:
+        _hook_streams(node, shape)
     return node

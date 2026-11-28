@@ -3,11 +3,15 @@
 import maya.cmds as cmds
 
 from . import brush
+from .mesh_cache import all_color_sets, choose_set, chosen_set
 
 WINDOW = "flowmapBrushWindow"
 OPTION_PREFIX = "flowmapBrush_"
 FALLOFFS = [("Smooth", "smooth"), ("Linear", "linear"), ("Constant", "constant")]
 SYMMETRY = [("Off", "off"), ("X", "x"), ("Y", "y"), ("Z", "z")]
+NEW_SUFFIX = " (new)"
+NO_MESH = "(no mesh selected)"
+WINDOW_HEIGHT = 740
 
 _controls = {}
 
@@ -74,7 +78,7 @@ def _assign_material(*_):
 def _reset(*_):
     def run(shape):
         answer = cmds.confirmDialog(
-            title="Reset furFlow",
+            title="Reset " + chosen_set(shape, "flow"),
             message="Reset every direction to neutral and every length to %.2f on %s?\n(Ctrl-Z undoes it.)"
                     % (brush.settings["default_length"], shape.split("|")[-1]),
             button=["Reset", "Cancel"], defaultButton="Cancel", cancelButton="Cancel", dismissString="Cancel")
@@ -86,7 +90,7 @@ def _reset(*_):
 def _reset_density(*_):
     def run(shape):
         answer = cmds.confirmDialog(
-            title="Reset furDensity",
+            title="Reset " + chosen_set(shape, "density"),
             message="Set the density of every vertex to %.2f on %s?\n(Ctrl-Z undoes it.)"
                     % (brush.settings["default_density"], shape.split("|")[-1]),
             button=["Reset", "Cancel"], defaultButton="Cancel", cancelButton="Cancel", dismissString="Cancel")
@@ -112,6 +116,58 @@ def _sync_from_selection(*_):
     cmds.text(_controls["mesh"], edit=True, label="Mesh: " + label)
     cmds.checkBox(_controls["flip"], edit=True, value=brush.get_flip(shape) if shape else False,
                   enable=bool(shape))
+    _fill_set_menus(shape)
+
+
+# ---------------------------------------------------------------- color set pickers
+
+def _fill_set_menus(shape):
+    """List the color sets on `shape` in the Flow set / Density set menus. A picked set
+    the mesh doesn't have yet shows as "name (new)": the brush creates it on first use."""
+    if not cmds.window(WINDOW, exists=True):
+        return
+    existing = all_color_sets(shape)
+    for kind in ("flow", "density"):
+        grp = _controls["set_" + kind]
+        menu = grp + "|OptionMenu"
+        for item in cmds.optionMenuGrp(grp, query=True, itemListLong=True) or []:
+            cmds.deleteUI(item)
+        if not shape:
+            cmds.menuItem(label=NO_MESH, parent=menu)
+            cmds.optionMenuGrp(grp, edit=True, enable=False)
+            continue
+        current = chosen_set(shape, kind)
+        labels = list(existing)
+        if current not in labels:
+            labels.append(current + NEW_SUFFIX)
+        for label in labels:
+            cmds.menuItem(label=label, parent=menu)
+        selected = labels.index(current) if current in labels else len(labels) - 1
+        cmds.optionMenuGrp(grp, edit=True, enable=True, select=selected + 1)
+
+
+def _set_picked(kind, label):
+    shape = brush.selected_mesh()
+    if not shape or label == NO_MESH:
+        return
+    name = label[:-len(NEW_SUFFIX)] if label.endswith(NEW_SUFFIX) else label
+    other = "density" if kind == "flow" else "flow"
+    if name == chosen_set(shape, other):
+        cmds.warning("Flowmap Brush: '%s' already holds the %s; pick a different set." % (name, other))
+        _fill_set_menus(shape)
+        return
+    if name == chosen_set(shape, kind):
+        return
+    choose_set(shape, kind, name)
+    brush.get_cache(shape)          # re-reads colors from the new set, redraws arrows
+    brush.show_painted_set(shape)
+    from . import fur_material
+    node = fur_material.apply_sets(shape)
+    _fill_set_menus(shape)
+    cmds.inViewMessage(assistMessage="%s: %s now uses <hl>%s</hl>%s"
+                       % (shape.split("|")[-1], "flow" if kind == "flow" else "density", name,
+                          " (and %s reads it)" % node if node else ""),
+                       position="topCenter", fade=True)
 
 
 def _mode_changed(mode):
@@ -176,7 +232,7 @@ def show():
     _default_radius()
     if cmds.window(WINDOW, exists=True):
         cmds.deleteUI(WINDOW)
-    cmds.window(WINDOW, title="Flowmap Brush", widthHeight=(360, 680))
+    cmds.window(WINDOW, title="Flowmap Brush", widthHeight=(360, WINDOW_HEIGHT))
     cmds.columnLayout(adjustableColumn=True, rowSpacing=6, columnAttach=("both", 8))
 
     cmds.separator(style="none", height=4)
@@ -224,12 +280,20 @@ def show():
                   changeCommand=lambda v: _set("front_only", bool(v)))
 
     _scalar_frame("length", "Length (B)")
-    _scalar_frame("density", "Density (furDensity: 1 = every strand, 0 = bare)")
+    _scalar_frame("density", "Density (1 = every strand, 0 = bare)")
     _slider("Default density", "default_density", 0.0, 1.0)
     cmds.button(label="Reset density...", command=_reset_density)
     cmds.setParent("..")
 
-    cmds.frameLayout(label="Color set (furFlow)", collapsable=False, marginHeight=4)
+    cmds.frameLayout(label="Color sets", collapsable=False, marginHeight=4)
+    _controls["set_flow"] = cmds.optionMenuGrp(
+        label="Flow set", columnWidth2=(110, 200), changeCommand=lambda label: _set_picked("flow", label),
+        annotation="The color set Comb and Length paint (R/G direction, B length). "
+                   "The fur material's Color0 follows it.")
+    _controls["set_density"] = cmds.optionMenuGrp(
+        label="Density set", columnWidth2=(110, 200),
+        changeCommand=lambda label: _set_picked("density", label),
+        annotation="The color set Density paints. The fur material's Color1 follows it.")
     _slider("Default length", "default_length", 0.0, 1.0)
     _controls["flip"] = cmds.checkBox(label="Flip green (G = -V)", changeCommand=_flip_changed)
     cmds.checkBox(label="Show direction arrows", value=brush.settings["show_arrows"],
@@ -241,10 +305,11 @@ def show():
     cmds.setParent("..")
 
     brush.settings_changed = _brush_setting_changed
+    brush.color_sets_changed = _fill_set_menus
     _update_enable()
     _sync_from_selection()
     cmds.scriptJob(event=("SelectionChanged", _sync_from_selection), parent=WINDOW)
     cmds.showWindow(WINDOW)
     # Maya reopens windows at their remembered size, which can be too short for newer controls.
-    if cmds.window(WINDOW, query=True, height=True) < 680:
-        cmds.window(WINDOW, edit=True, height=680)
+    if cmds.window(WINDOW, query=True, height=True) < WINDOW_HEIGHT:
+        cmds.window(WINDOW, edit=True, height=WINDOW_HEIGHT)

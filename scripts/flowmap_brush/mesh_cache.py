@@ -1,13 +1,15 @@
 """One-time read of a mesh for painting: points, corners, UV frames, adjacency, colors.
 
-Colors are per face-vertex ("corner") in the `furFlow` color set, indexed in the same
-order Maya uses for MFnMesh.getVertices(): face by face, corner by corner. Painted fur
-density lives in a second set, `furDensity`, stored as grey (r = g = b = density).
+Colors are per face-vertex ("corner") in the flow color set (`furFlow` unless another
+set was picked for the mesh), indexed in the same order Maya uses for
+MFnMesh.getVertices(): face by face, corner by corner. Painted fur density lives in a
+second set (`furDensity` by default), stored as grey (r = g = b = density).
 Plain Python lists only (Maya 2022 has no bundled numpy).
 """
 
 import math
 
+import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
 from . import frames
@@ -15,6 +17,9 @@ from . import frames
 COLOR_SET = "furFlow"
 DENSITY_SET = "furDensity"
 FLIP_ATTR = "furFlowFlipGreen"
+# String attributes on the mesh shape naming the color sets picked in the brush window.
+SET_ATTRS = {"flow": "furFlowColorSet", "density": "furFlowDensitySet"}
+DEFAULT_SETS = {"flow": COLOR_SET, "density": DENSITY_SET}
 UNSET_COLOR = (0.5, 0.5, 1.0, 1.0)
 UNSET_DENSITY = (1.0, 1.0, 1.0, 1.0)
 MAX_ARROWS = 1500
@@ -29,6 +34,40 @@ def dag_path(shape):
 def matrix_key(dag):
     m = dag.inclusiveMatrix()
     return tuple(round(m.getElement(r, c), 9) for r in range(4) for c in range(4))
+
+
+def chosen_set(shape, kind):
+    """The color set `shape` uses for `kind` ("flow" or "density")."""
+    attr = SET_ATTRS[kind]
+    if shape and cmds.objExists(shape) and cmds.attributeQuery(attr, node=shape, exists=True):
+        value = cmds.getAttr(shape + "." + attr)
+        if value:
+            return value
+    return DEFAULT_SETS[kind]
+
+
+def flow_set(shape):
+    return chosen_set(shape, "flow")
+
+
+def density_set(shape):
+    return chosen_set(shape, "density")
+
+
+def choose_set(shape, kind, name):
+    """Remember on `shape` that `kind` lives in color set `name` (saved with the scene)."""
+    attr = SET_ATTRS[kind]
+    cmds.undoInfo(stateWithoutFlush=False)
+    try:
+        if not cmds.attributeQuery(attr, node=shape, exists=True):
+            cmds.addAttr(shape, longName=attr, dataType="string")
+        cmds.setAttr(shape + "." + attr, name, type="string")
+    finally:
+        cmds.undoInfo(stateWithoutFlush=True)
+
+
+def all_color_sets(shape):
+    return list(cmds.polyColorSet(shape, query=True, allColorSets=True) or []) if shape else []
 
 
 def write_face_vertex_colors(shape, faces, verts, colors, color_set=COLOR_SET):
@@ -69,6 +108,8 @@ class MeshCache(object):
         self.num_faces = fn.numPolygons
         self.uv_set = fn.currentUVSetName()
         self.flip = False
+        self.flow_set = flow_set(shape)
+        self.density_set = density_set(shape)
 
         self.points = [(p.x, p.y, p.z) for p in fn.getPoints(om.MSpace.kWorld)]
         self.vertex_normals = [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
@@ -183,12 +224,21 @@ class MeshCache(object):
 
     # ------------------------------------------------------------------ state
 
-    def has_color_set(self, color_set=COLOR_SET):
-        return color_set in om.MFnMesh(self.dag).getColorSetNames()
+    def has_color_set(self, color_set=None):
+        return (color_set or self.flow_set) in om.MFnMesh(self.dag).getColorSetNames()
 
     def colors_for(self, color_set):
         """The cached per-corner RGBA list of `color_set`."""
-        return self.density_colors if color_set == DENSITY_SET else self.colors
+        return self.density_colors if color_set == self.density_set else self.colors
+
+    def update_set_names(self):
+        """Re-read the picked set names; True (and colors re-read) if they changed."""
+        names = (flow_set(self.shape), density_set(self.shape))
+        if names == (self.flow_set, self.density_set):
+            return False
+        self.flow_set, self.density_set = names
+        self.read_colors()
+        return True
 
     def is_stale(self):
         try:
@@ -208,13 +258,14 @@ class MeshCache(object):
         return colors
 
     def read_colors(self):
-        self.colors = self._read_set(COLOR_SET, UNSET_COLOR)
-        self.density_colors = self._read_set(DENSITY_SET, UNSET_DENSITY)
+        self.colors = self._read_set(self.flow_set, UNSET_COLOR)
+        self.density_colors = self._read_set(self.density_set, UNSET_DENSITY)
 
-    def write_corners(self, corners, color_set=COLOR_SET):
+    def write_corners(self, corners, color_set=None):
         """Push the cached colors of `corners` in `color_set` to the mesh."""
         if not corners:
             return
+        color_set = color_set or self.flow_set
         colors = self.colors_for(color_set)
         write_face_vertex_colors(self.shape,
                                  [self.corner_face[c] for c in corners],

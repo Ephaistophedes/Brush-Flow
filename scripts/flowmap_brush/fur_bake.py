@@ -15,7 +15,7 @@ import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
 from . import fur_noise, uv_raster
-from .mesh_cache import DENSITY_SET, dag_path
+from .mesh_cache import dag_path, density_set
 
 WINDOW = "flowmapFurBakeWindow"
 SHADER_FILE = "furFlowShell.ogsfx"
@@ -53,9 +53,9 @@ def read_params(node):
 
 
 def density_meshes(node=None):
-    """Mesh shapes with a furDensity set; ones that use `node` come first."""
+    """Mesh shapes with their density set; ones that use `node` come first."""
     meshes = [m for m in cmds.ls(type="mesh", long=True, noIntermediate=True) or []
-              if DENSITY_SET in (cmds.polyColorSet(m, query=True, allColorSets=True) or [])]
+              if density_set(m) in (cmds.polyColorSet(m, query=True, allColorSets=True) or [])]
     assigned = set()
     if node:
         for sg in cmds.listConnections(node + ".outColor", type="shadingEngine") or []:
@@ -69,7 +69,7 @@ def density_meshes(node=None):
 
 
 def density_triangles(shape):
-    """UV triangles of `shape` with their furDensity values (fan-triangulated faces)."""
+    """UV triangles of `shape` with its density set's values (fan-triangulated faces)."""
     fn = om.MFnMesh(dag_path(shape))
     uv_set = fn.currentUVSetName()
     if not uv_set:
@@ -77,7 +77,7 @@ def density_triangles(shape):
     us, vs = fn.getUVs(uv_set)
     uv_counts, uv_ids = fn.getAssignedUVs(uv_set)
     counts, _verts = fn.getVertices()
-    colors = fn.getFaceVertexColors(DENSITY_SET, om.MColor((1.0, 1.0, 1.0, 1.0)))
+    colors = fn.getFaceVertexColors(density_set(shape), om.MColor((1.0, 1.0, 1.0, 1.0)))
     triangles = []
     corner = 0
     uv_pos = 0
