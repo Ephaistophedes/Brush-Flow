@@ -22,7 +22,7 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaUI as omui
 
 from . import frames
-from .mesh_cache import FLIP_ATTR, MeshCache, chosen_set, flow_set
+from .mesh_cache import FLIP_ATTR, SCALAR_KINDS, SET_KINDS, MeshCache, all_color_sets, chosen_set, flow_set
 
 CONTEXT_NAME = "flowmapBrushCtx"
 DISPLAY_TYPE = "flowmapBrushDisplay"
@@ -52,8 +52,6 @@ settings = {
     "symmetry": "off",         # "off", "x", "y", "z" (the mesh's own axes)
 }
 SYMMETRY_AXES = {"x": 0, "y": 1, "z": 2}
-# Modes that paint a grey value into their own color set (mesh_cache kinds).
-SCALAR_MODES = ("density", "packing")
 
 # Read by the display node's draw override every viewport refresh.
 # "circle" and "stroke" are lists: the brush, plus its mirror when symmetry is on.
@@ -111,14 +109,13 @@ def get_flip(shape):
 
 def has_color_set(shape, color_set=None):
     """Does `shape` have `color_set` (default: its flow set)?"""
-    color_set = color_set or flow_set(shape)
-    return color_set in (cmds.polyColorSet(shape, query=True, allColorSets=True) or [])
+    return (color_set or flow_set(shape)) in all_color_sets(shape)
 
 
 def painted_set(shape=None):
     """The color set the current mode paints on `shape` (default: the selected mesh)."""
     shape = shape or selected_mesh()
-    if settings["mode"] in SCALAR_MODES:
+    if settings["mode"] in SCALAR_KINDS:
         return chosen_set(shape, settings["mode"])
     return flow_set(shape)
 
@@ -159,7 +156,8 @@ def _show_colors(shape):
 
 def show_painted_set(shape):
     """Called when the mode changes, so the viewport shows what is being painted."""
-    if shape and (has_color_set(shape) or any(has_color_set(shape, chosen_set(shape, k)) for k in SCALAR_MODES)):
+    existing = all_color_sets(shape)
+    if any(chosen_set(shape, kind) in existing for kind in SET_KINDS):
         _show_colors(shape)
         refresh_view()
 
@@ -185,7 +183,7 @@ def ensure_color_set(shape):
         cmds.polyColorSet(shape, create=True, colorSet=name, representation="RGBA", clamped=True)
         _show_colors(shape)
         if _cache is not None and _cache.shape == shape:
-            _cache.read_colors()
+            _cache.read_colors(("flow",))
         fill_all(shape, (0.5, 0.5, settings["default_length"], 1.0))
     finally:
         cmds.undoInfo(closeChunk=True)
@@ -199,17 +197,9 @@ def reset_color_set(shape):
     refresh_view()
 
 
-def _density_color(value):
+def _grey(value):
     value = frames.clamp01(value)
     return (value, value, value, 1.0)
-
-
-def ensure_density_set(shape):
-    ensure_scalar_set(shape, "density")
-
-
-def reset_density_set(shape):
-    reset_scalar_set(shape, "density")
 
 
 def ensure_scalar_set(shape, kind):
@@ -224,8 +214,8 @@ def ensure_scalar_set(shape, kind):
         cmds.polyColorSet(shape, create=True, colorSet=name, representation="RGBA", clamped=True)
         _show_colors(shape)
         if _cache is not None and _cache.shape == shape:
-            _cache.read_colors()
-        fill_all(shape, _density_color(settings["default_" + kind]), name)
+            _cache.read_colors((kind,))
+        fill_all(shape, _grey(settings["default_" + kind]), name)
     finally:
         cmds.undoInfo(closeChunk=True)
     om.MGlobal.displayInfo("Flowmap Brush: created color set '%s' on %s." % (name, shape))
@@ -234,7 +224,7 @@ def ensure_scalar_set(shape, kind):
 
 def reset_scalar_set(shape, kind):
     ensure_scalar_set(shape, kind)
-    fill_all(shape, _density_color(settings["default_" + kind]), chosen_set(shape, kind))
+    fill_all(shape, _grey(settings["default_" + kind]), chosen_set(shape, kind))
     refresh_view()
 
 
@@ -429,7 +419,7 @@ def on_press(*_):
         om.MGlobal.displayWarning("Flowmap Brush: select a mesh to paint.")
         return
     ensure_color_set(shape)
-    if settings["mode"] in SCALAR_MODES:
+    if settings["mode"] in SCALAR_KINDS:
         ensure_scalar_set(shape, settings["mode"])
     cache = get_cache(shape)
     modifier = cmds.draggerContext(CONTEXT_NAME, query=True, modifier=True)
@@ -797,7 +787,7 @@ def _dab(cache, dabs):
                     color = cache.colors[c]
                     color[0], color[1] = r, g
                     changed.append(c)
-    elif settings["mode"] in SCALAR_MODES:
+    elif settings["mode"] in SCALAR_KINDS:
         # Grey: r = g = b = value, so Show Vertex Color reads it directly.
         kind = settings["mode"]
         changed = _paint_scalar(cache, cache.colors_for(_stroke["color_set"]), (0, 1, 2), weighted, smooth,

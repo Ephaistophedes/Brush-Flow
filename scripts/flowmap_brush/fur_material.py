@@ -17,15 +17,17 @@ import maya.api.OpenMaya as om
 
 from . import brush
 from .fur_bake import SHADER_FILE, fur_shaders
-from .mesh_cache import density_set, flow_set, packing_set
+from .mesh_cache import chosen_set
 
 RETRIES = 30
+# Set kind -> (GLSLShader stream attribute, bool attribute that turns that map on).
+STREAMS = (("flow", "Color0_Source", None), ("density", "Color1_Source", "UseDensityMap"),
+           ("packing", "Color2_Source", "UsePackingMap"))
 
 
 def _streams(shape):
-    """(GLSLShader stream attribute, color set) pairs for `shape`'s picked sets."""
-    return (("Color0_Source", flow_set(shape)), ("Color1_Source", density_set(shape)),
-            ("Color2_Source", packing_set(shape)))
+    """(stream attribute, color set, map toggle) for `shape`'s picked sets."""
+    return [(attr, chosen_set(shape, kind), toggle) for kind, attr, toggle in STREAMS]
 
 
 def shader_path():
@@ -66,15 +68,14 @@ def _hook_streams(node, shape, tries=RETRIES):
                 % (node, streams[0][1]))
         return
     hooked = []
-    for attr, color_set in streams:
+    for attr, color_set, toggle in streams:
         if brush.has_color_set(shape, color_set) and cmds.attributeQuery(attr, node=node, exists=True):
             cmds.setAttr(node + "." + attr, "color:" + color_set, type="string")
             hooked.append(color_set)
-    # Turn a map on only once its set is hooked up: an unhooked stream reads as 0,
-    # which would erase all fur (density) or swap every strand (packing).
-    for (_attr, color_set), toggle in zip(streams[1:], ("UseDensityMap", "UsePackingMap")):
-        if color_set in hooked and cmds.attributeQuery(toggle, node=node, exists=True):
-            cmds.setAttr(node + "." + toggle, True)
+            # Turn a map on only once its set is hooked up: an unhooked density
+            # stream reads as 0, which would erase all fur.
+            if toggle and cmds.attributeQuery(toggle, node=node, exists=True):
+                cmds.setAttr(node + "." + toggle, True)
     cmds.refresh(force=True)
     om.MGlobal.displayInfo("Flowmap Brush: %s is on %s, reading %s."
                            % (node, shape.split("|")[-1], " and ".join(hooked)))

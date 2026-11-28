@@ -23,9 +23,10 @@ FLIP_ATTR = "furFlowFlipGreen"
 SET_ATTRS = {"flow": "furFlowColorSet", "density": "furFlowDensitySet", "packing": "furFlowPackingSet"}
 DEFAULT_SETS = {"flow": COLOR_SET, "density": DENSITY_SET, "packing": PACKING_SET}
 SET_KINDS = ("flow", "density", "packing")
-UNSET_COLOR = (0.5, 0.5, 1.0, 1.0)
-UNSET_DENSITY = (1.0, 1.0, 1.0, 1.0)
-UNSET_PACKING = (0.0, 0.0, 0.0, 1.0)
+# Kinds painted as a grey value (r = g = b) rather than a direction.
+SCALAR_KINDS = ("density", "packing")
+# What a corner reads as before it is painted (or when its set is missing).
+UNSET = {"flow": (0.5, 0.5, 1.0, 1.0), "density": (1.0, 1.0, 1.0, 1.0), "packing": (0.0, 0.0, 0.0, 1.0)}
 MAX_ARROWS = 1500
 
 
@@ -52,14 +53,6 @@ def chosen_set(shape, kind):
 
 def flow_set(shape):
     return chosen_set(shape, "flow")
-
-
-def density_set(shape):
-    return chosen_set(shape, "density")
-
-
-def packing_set(shape):
-    return chosen_set(shape, "packing")
 
 
 def choose_set(shape, kind, name):
@@ -116,9 +109,7 @@ class MeshCache(object):
         self.num_faces = fn.numPolygons
         self.uv_set = fn.currentUVSetName()
         self.flip = False
-        self.flow_set = flow_set(shape)
-        self.density_set = density_set(shape)
-        self.packing_set = packing_set(shape)
+        self.sets = self._picked_sets()
 
         self.points = [(p.x, p.y, p.z) for p in fn.getPoints(om.MSpace.kWorld)]
         self.vertex_normals = [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
@@ -227,33 +218,42 @@ class MeshCache(object):
         self.world_matrix = self.dag.inclusiveMatrix()
         self.inverse_matrix = self.dag.inclusiveMatrixInverse()
         self._intersector = None
-        self.colors = []
-        self.density_colors = []
-        self.packing_colors = []
+        self.colors_by_kind = {}
         self.read_colors()
 
     # ------------------------------------------------------------------ state
+
+    @property
+    def flow_set(self):
+        return self.sets["flow"]
+
+    @property
+    def colors(self):
+        """The cached per-corner RGBA list of the flow set."""
+        return self.colors_by_kind["flow"]
+
+    def _picked_sets(self):
+        return {kind: chosen_set(self.shape, kind) for kind in SET_KINDS}
 
     def has_color_set(self, color_set=None):
         return (color_set or self.flow_set) in om.MFnMesh(self.dag).getColorSetNames()
 
     def colors_for(self, color_set):
-        """The cached per-corner RGBA list of `color_set`."""
-        if color_set == self.density_set:
-            return self.density_colors
-        if color_set == self.packing_set:
-            return self.packing_colors
+        """The cached per-corner RGBA list of `color_set` (the flow set's if it isn't picked)."""
+        for kind in SCALAR_KINDS:
+            if color_set == self.sets[kind]:
+                return self.colors_by_kind[kind]
         return self.colors
 
     def set_names(self):
-        return (self.flow_set, self.density_set, self.packing_set)
+        return tuple(self.sets.values())
 
     def update_set_names(self):
         """Re-read the picked set names; True (and colors re-read) if they changed."""
-        names = (flow_set(self.shape), density_set(self.shape), packing_set(self.shape))
-        if names == self.set_names():
+        sets = self._picked_sets()
+        if sets == self.sets:
             return False
-        self.flow_set, self.density_set, self.packing_set = names
+        self.sets = sets
         self.read_colors()
         return True
 
@@ -265,19 +265,21 @@ class MeshCache(object):
         except Exception:
             return True
 
-    def _read_set(self, color_set, unset):
-        if not self.has_color_set(color_set):
-            return [list(unset) for _ in range(self.num_corners)]
-        array = om.MFnMesh(self.dag).getFaceVertexColors(color_set, om.MColor(unset))
-        colors = [[c.r, c.g, c.b, c.a] for c in array]
-        if len(colors) != self.num_corners:
-            return [list(unset) for _ in range(self.num_corners)]
-        return colors
+    def _read_set(self, fn, existing, kind):
+        unset = UNSET[kind]
+        color_set = self.sets[kind]
+        if color_set in existing:
+            colors = [[c.r, c.g, c.b, c.a] for c in fn.getFaceVertexColors(color_set, om.MColor(unset))]
+            if len(colors) == self.num_corners:
+                return colors
+        return [list(unset) for _ in range(self.num_corners)]
 
-    def read_colors(self):
-        self.colors = self._read_set(self.flow_set, UNSET_COLOR)
-        self.density_colors = self._read_set(self.density_set, UNSET_DENSITY)
-        self.packing_colors = self._read_set(self.packing_set, UNSET_PACKING)
+    def read_colors(self, kinds=SET_KINDS):
+        """Re-read the cached colors of `kinds` (default: every set) from the mesh."""
+        fn = om.MFnMesh(self.dag)
+        existing = fn.getColorSetNames()
+        for kind in kinds:
+            self.colors_by_kind[kind] = self._read_set(fn, existing, kind)
 
     def write_corners(self, corners, color_set=None):
         """Push the cached colors of `corners` in `color_set` to the mesh."""

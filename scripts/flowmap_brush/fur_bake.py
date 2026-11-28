@@ -16,7 +16,7 @@ import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
 from . import fur_noise, uv_raster
-from .mesh_cache import dag_path, density_set, packing_set
+from .mesh_cache import SCALAR_KINDS, UNSET, all_color_sets, chosen_set, dag_path
 
 WINDOW = "flowmapFurBakeWindow"
 SHADER_FILE = "furFlowShell.ogsfx"
@@ -55,9 +55,11 @@ def read_params(node):
 
 def painted_sets(shape):
     """[(kind, color set)] of the density / packing sets `shape` has."""
-    existing = cmds.polyColorSet(shape, query=True, allColorSets=True) or []
-    return [(kind, name) for kind, name in (("density", density_set(shape)), ("packing", packing_set(shape)))
-            if name in existing]
+    existing = all_color_sets(shape)
+    if not existing:
+        return []
+    named = [(kind, chosen_set(shape, kind)) for kind in SCALAR_KINDS]
+    return [(kind, name) for kind, name in named if name in existing]
 
 
 def density_meshes(node=None):
@@ -75,9 +77,9 @@ def density_meshes(node=None):
     return sorted(meshes, key=lambda m: (m not in assigned, m))
 
 
-def density_triangles(shape, color_set=None, unset=1.0):
-    """UV triangles of `shape` with `color_set`'s values (default: its density set),
-    fan-triangulated faces."""
+def scalar_triangles(shape, sets):
+    """UV triangles of `shape` (fan-triangulated faces) for uv_raster.rasterize, with one
+    channel of grey values per (kind, color set) in `sets`."""
     fn = om.MFnMesh(dag_path(shape))
     uv_set = fn.currentUVSetName()
     if not uv_set:
@@ -85,8 +87,8 @@ def density_triangles(shape, color_set=None, unset=1.0):
     us, vs = fn.getUVs(uv_set)
     uv_counts, uv_ids = fn.getAssignedUVs(uv_set)
     counts, _verts = fn.getVertices()
-    # Hold the array: indexing a temporary MColorArray reads freed memory.
-    colors = fn.getFaceVertexColors(color_set or density_set(shape), om.MColor((unset, unset, unset, 1.0)))
+    # Hold the arrays: indexing a temporary MColorArray reads freed memory.
+    color_arrays = [fn.getFaceVertexColors(name, om.MColor(UNSET[kind])) for kind, name in sets]
     triangles = []
     corner = 0
     uv_pos = 0
@@ -94,9 +96,10 @@ def density_triangles(shape, color_set=None, unset=1.0):
         if uv_counts[face] == n and n >= 3:
             ids = uv_ids[uv_pos:uv_pos + n]
             uvs = [(us[i], vs[i]) for i in ids]
-            dens = [colors[corner + k].r for k in range(n)]
+            values = [[colors[corner + k].r for k in range(n)] for colors in color_arrays]
             for k in range(1, n - 1):
-                triangles.append((uvs[0], uvs[k], uvs[k + 1], dens[0], dens[k], dens[k + 1]))
+                triangles.append((uvs[0], uvs[k], uvs[k + 1],
+                                  [(v[0], v[k], v[k + 1]) for v in values]))
         uv_pos += uv_counts[face]
         corner += n
     return triangles
@@ -123,18 +126,20 @@ def bake_node(node, path, size, bits=8, density_mesh=None):
 
     try:
         maps = {}
-        for kind, color_set in (painted_sets(density_mesh) if density_mesh else []):
-            unset = 1.0 if kind == "density" else 0.0
-            cmds.progressWindow(edit=True, status="Drawing %s from %s..." % (kind, density_mesh.split("|")[-1]))
-            last[0] = -1
-            result = uv_raster.rasterize_density(density_triangles(density_mesh, color_set, unset),
-                                                 size, progress, empty=unset)
+        sets = painted_sets(density_mesh) if density_mesh else []
+        if sets:
+            kinds = [kind for kind, _name in sets]
+            mesh_name = density_mesh.split("|")[-1]
+            cmds.progressWindow(edit=True, status="Drawing %s from %s..." % (" and ".join(kinds), mesh_name))
+            result = uv_raster.rasterize(scalar_triangles(density_mesh, sets), size, progress,
+                                         empties=[UNSET[kind][0] for kind in kinds])
             if result is None:
                 return None
-            maps[kind], overlapped = result
+            images, overlapped = result
+            maps = dict(zip(kinds, images))
             if overlapped > size * size * 0.01:
                 cmds.warning("Flowmap Brush: %s has overlapping UVs; where they overlap the last "
-                             "face drawn sets the %s." % (density_mesh.split("|")[-1], kind))
+                             "face drawn sets the %s." % (mesh_name, " and ".join(kinds)))
         cmds.progressWindow(edit=True, status="Baking %dx%d..." % (size, size))
         last[0] = -1
         rows = fur_noise.bake(params, size, progress, maps.get("density"), maps.get("packing"))

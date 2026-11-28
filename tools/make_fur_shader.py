@@ -136,8 +136,8 @@ def uniforms():
     out.append(uniform("float", "Glossiness", "Glossiness", "Lighting", 60.0, 1, 1000, soft_hi=200, step=1))
 
     out.append("\n// ------------------------------------------------------------------ debug\n")
-    out.append(uniform("int", "DebugView", "View", "Debug", 0, 0, 4,
-                       fields=["Fur", "Vertex Color", "Noise Pattern", "Density", "Packing"]))
+    views = ["Fur", "Vertex Color", "Noise Pattern", "Density", "Packing"]
+    out.append(uniform("int", "DebugView", "View", "Debug", 0, 0, len(views) - 1, fields=views))
     return "\n".join(out)
 
 

@@ -3,7 +3,7 @@
 import maya.cmds as cmds
 
 from . import brush
-from .mesh_cache import SET_KINDS, all_color_sets, choose_set, chosen_set
+from .mesh_cache import SCALAR_KINDS, SET_KINDS, all_color_sets, choose_set, chosen_set
 
 WINDOW = "flowmapBrushWindow"
 OPTION_PREFIX = "flowmapBrush_"
@@ -189,7 +189,7 @@ def _brush_setting_changed(key):
 
 def _update_enable():
     mode = brush.settings["mode"]
-    for prefix in ("length",) + brush.SCALAR_MODES:
+    for prefix in ("length",) + SCALAR_KINDS:
         cmds.frameLayout(_controls[prefix + "_frame"], edit=True, enable=mode == prefix)
         add = brush.settings[prefix + "_op"] in ("add", "subtract")
         cmds.floatSliderGrp(_controls[prefix + "_flow"], edit=True, enable=add)

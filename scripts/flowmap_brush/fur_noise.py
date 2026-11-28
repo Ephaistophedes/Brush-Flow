@@ -131,21 +131,19 @@ class _Layer(object):
         self.taper = float(strand["Taper"])
         self.jitter = float(strand["Jitter"])
         self.length_variation = float(strand["LengthVariation"])
-        self.pack_multiplier = max(1, min(PACK_MULTIPLIER_MAX, int(strand["PackMultiplier"])))
-        self.fine_period = self.period * self.pack_multiplier
+        self.fine_period = self.period * max(1, min(PACK_MULTIPLIER_MAX, int(strand["PackMultiplier"])))
         # Strands use octave 0 for the normal grid and octave 1 (its own seed) for the
         # packed fine grid; the other types use one octave per noise octave.
         self.octave_count = 2 if self.type == STRANDS else self.octaves
         self.tables = [None] * self.octave_count
-        for o in range(self.octave_count):
-            n = self._octave_period(o)
-            if n * n <= self.TABLE_LIMIT:
-                self.tables[o] = self._build_table(o, n)
+        # The fine grid's table is built on first use: most bakes never read it.
+        self._fine_ready = False
+        for o in range(1 if self.type == STRANDS else self.octave_count):
+            self._fill_table(o, self.period << o)
 
-    def _octave_period(self, o):
-        if self.type == STRANDS:
-            return self.fine_period if o == 1 else self.period
-        return self.period << o
+    def _fill_table(self, o, n):
+        if n * n <= self.TABLE_LIMIT:
+            self.tables[o] = self._build_table(o, n)
 
     def _hash(self, o, cx, cy):
         return cell_hash(cx, cy, layer_seed(self.index, o, self.seed))
@@ -250,6 +248,9 @@ class _Layer(object):
         pack rank >= packing, a fine one shows where its pack rank < packing, and the
         taller of the two wins. Mirrors packStrands() in the shader."""
         n = self.fine_period
+        if not self._fine_ready:
+            self._fine_ready = True
+            self._fill_table(1, n)
         d, fine_seed = self._nearest(1, n, u * n, v * n)
         fine = self._strand(d, fine_seed) if pack_rank(fine_seed) < packing else 0.0
         if pack_rank(strand_seed) < packing:
@@ -339,17 +340,14 @@ def bake(params, size, progress=None, density=None, packing=None):
     inv = 1.0 / size
     for row in range(size):
         v = 1.0 - (row + 0.5) * inv  # images store the top row first; V runs up
-        if density is None and packing is None:
-            values = [pattern.evaluate((col + 0.5) * inv, v)[0] for col in range(size)]
-        else:
-            drow = density[row] if density is not None else None
-            prow = packing[row] if packing is not None else None
-            values = []
-            for col in range(size):
-                height, seed = pattern.evaluate((col + 0.5) * inv, v, prow[col] if prow else 0.0)
-                if drow is not None:
-                    height = apply_density(height, seed, pattern.has_strands, drow[col])
-                values.append(height)
+        drow = density[row] if density is not None else None
+        prow = packing[row] if packing is not None else None
+        values = []
+        for col in range(size):
+            height, seed = pattern.evaluate((col + 0.5) * inv, v, prow[col] if prow else 0.0)
+            if drow is not None:
+                height = apply_density(height, seed, pattern.has_strands, drow[col])
+            values.append(height)
         rows.append(values)
         if progress is not None and progress((row + 1.0) / size) is False:
             return None
