@@ -246,6 +246,8 @@ Packing decides **how fine and tightly packed the hairs are** in a spot. Some pl
 
 Set **Mode** to **Packing**. The model turns grey: black = normal hairs, white = fully packed. Your first stroke gets the model ready by itself.
 
+![Packing mode](docs/images/window_packing.png)
+
 It paints just like density: **Replace** sets the packing to **Value** (0 = normal hairs, 0.5 = a mix of both, 1 = only the fine hairs). **Add** and **Subtract** raise or lower it by **Flow**, and **Ctrl** flips them. **Shift** smooths, and **Ctrl + Z** undoes a whole stroke.
 
 **Default packing** is what a model starts with (0 = normal fur everywhere). **Reset packing...** sets the whole model back to it, after asking first.
