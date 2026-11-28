@@ -77,7 +77,7 @@ The window is built top to bottom in the order you use it:
 - **While painting** lists the keys you can hold.
 - **Mesh setup** (click it to open) has the rarely needed settings: which color sets to paint into, flipping green, and resetting.
 
-Hover over anything to see what it does.
+Hover over anything to see what it does. If Maya's window is too short to show it all, scroll the brush window. It remembers its size and place, whether **Mesh setup** is open, and every setting the next time you open it.
 
 To paint:
 
@@ -85,7 +85,7 @@ To paint:
 2. Click **Start painting**.
 3. **Drag on the model.**
 
-The yellow circle shows the brush size. To stop painting, pick another tool (for example press **Q**).
+The yellow circle shows the brush size. While the brush is on, its icon shows in Maya's toolbox on the left, in the color of the tile you picked. To stop painting, pick another tool (for example press **Q**).
 
 | While painting | Does |
 | --- | --- |
@@ -424,7 +424,7 @@ To use the fur pattern somewhere else (another renderer, a game engine), save it
 2. **Shader**: pick your fur material.
 3. **Save to**: choose where the PNG goes with the folder button.
 4. **Size**: the image size. Bigger takes longer (about 1 second at 512, about 25 seconds at 2048). Tick **16-bit** for smoother tones.
-5. Click **Bake.**
+5. Click **Bake.** A progress bar shows while it works; press **Esc** to cancel.
 
 You get a black-and-white image matching the **Noise Pattern** view. It tiles seamlessly:
 
@@ -448,7 +448,7 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 
 ## 15. Get updates
 
-Click **Flowmap > Check for Updates...** at the top of Maya. Brush Flow asks GitHub whether there's a newer version. If there is, it tells you what changed and asks before updating. Click **Update** and it downloads the new files into your Brush Flow folder and reloads itself, so you don't need to restart Maya.
+Click **Flowmap > Check for Updates...** at the top of Maya. Brush Flow asks GitHub whether there's a newer version. If there is, it tells you what changed and asks before updating. Click **Update** and it downloads the new files into your Brush Flow folder and reloads itself, so you don't need to restart Maya. An open brush or bake window closes and opens again with the new version.
 
 - Updating clears Maya's undo history, so finish what you want to undo first.
 - If it says **Restart Maya**, the new files are already in place; they start working the next time you open Maya.
@@ -482,15 +482,16 @@ All changes, newest first.
 <details>
 <summary>For technical readers</summary>
 
-- Colors live in a per face-vertex color set, `furFlow` unless another set is picked as Flow set (stored on the shape as the string attribute `furFlowColorSet`; the density pick is `furFlowDensitySet`, the packing pick `furFlowPackingSet`). Picking a set re-reads the brush's cache from it and sets the mesh's furFlowShell `Color0_Source` / `Color1_Source` / `Color2_Source` to `color:<set>`; a picked set that doesn't exist yet is hooked up when the brush creates it. Red and green hold the hair direction in UV tangent space (`du * 0.5 + 0.5`, `dv * 0.5 + 0.5`, green = +V up, or −V with Flip green). Blue holds the length (0–1). Decode with `dir = normalize(rg * 2 - 1)` and treat the values as linear.
+- Colors live in a per face-vertex color set, `furFlow` unless another set is picked under **Mesh setup > Comb & length** (stored on the shape as the string attribute `furFlowColorSet`; the density pick is `furFlowDensitySet`, the packing pick `furFlowPackingSet`). Picking a set re-reads the brush's cache from it and sets the mesh's furFlowShell `Color0_Source` / `Color1_Source` / `Color2_Source` to `color:<set>`; a picked set that doesn't exist yet is hooked up when the brush creates it. Red and green hold the hair direction in UV tangent space (`du * 0.5 + 0.5`, `dv * 0.5 + 0.5`, green = +V up, or −V with Flip green). Blue holds the length (0–1). Decode with `dir = normalize(rg * 2 - 1)` and treat the values as linear.
 - Density lives in a second per face-vertex set, `furDensity`, stored as grey (r = g = b = density, 0–1). The shader reads it on `TEXCOORD1` (Maya 2023 offers no slot for a `COLOR1` stream; it lists this one as Color1, set to `color:furDensity`). A strand is dropped where `fract(strandSeed * 256) >= density`. Using the seed's low bits keeps thinning independent of Length Variation. With no Strands layer, height is multiplied by density instead.
 - Packing lives in a third set, `furPacking` (grey, 0–1; pick stored in `furFlowPackingSet`), read on `TEXCOORD2` (listed as Color2). Each Strands layer also evaluates a second strand grid at `Scale * PackMultiplier` with octave 1's seed. A normal strand is kept where `fract(strandSeed * 65536) >= packing`, a fine one shows where its own rank is `< packing`, and the taller one wins. Those are the seed's lowest 8 bits, so the packing rank is independent of the density rank. Both grids keep a fixed scale, so nothing swims while you paint.
 - The fur material is `shaders/furFlowShell.ogsfx`, generated by `tools/make_fur_shader.py` (one pass per shell, up to 128). After regenerating, click the Reload icon next to Shader File; Maya caches shaders by path.
 - The bake uses the same integer hash as the shader (`scripts/flowmap_brush/fur_noise.py`), so they match pixel for pixel. From a script: `from flowmap_brush import fur_bake; fur_bake.bake_node("GLSLShader1", "C:/tmp/noise.png", 1024, bits=16)`. Add `density_mesh="|pSphere1|pSphereShape1"` to bake that mesh's density and packing (UVs drawn by `uv_raster.py`, faces fan-triangulated).
-- Symmetry mirrors in object space (the shape's local X, Y or Z = 0 plane). The mirror dab is centered on the closest surface point to the mirrored hit (`MMeshIntersector`) and skipped if that point is farther than the brush radius. The stroke direction and the front-faces ray are mirrored with it. Where the two dabs overlap, a vertex takes the larger weight and combs toward the weight-mixed sum of both directions.
+- Mirror (symmetry, optionVar `flowmapBrush_symmetry`) works in object space (the shape's local X, Y or Z = 0 plane). The mirror dab is centered on the closest surface point to the mirrored hit (`MMeshIntersector`) and skipped if that point is farther than the brush radius. The stroke direction and the front-faces ray are mirrored with it. Where the two dabs overlap, a vertex takes the larger weight and combs toward the weight-mixed sum of both directions.
 - B + drag resize: while the tool is active, a Qt application event filter tracks the B key and swallows it (KeyPress and ShortcutOverride) outside text fields, so Maya's own B hotkey doesn't fire. Starting a drag on the mesh changes the radius by the world size of one pixel at the hit, so the circle's edge follows the cursor. Off the mesh, the radius doubles every 150 px. The new radius is saved to the `flowmapBrush_radius` optionVar.
 - Check for Updates (`scripts/flowmap_brush/updater.py`): if the install folder is a git clone it fetches `origin/main` and fast-forwards (refusing when tracked files have uncommitted changes). Otherwise it compares the latest commit from the GitHub API with `.brushflow_commit`, downloads the branch zip and overwrites only the files whose content differs (files removed upstream are left alone). Then it flushes undo, unloads the plugin, drops the `flowmap_brush` modules, loads the plugin again and reloads any `furFlowShell.ogsfx` GLSLShader nodes.
-- Assign Fur Material (`scripts/flowmap_brush/fur_material.py`): loads `glslShader`, makes sure `furFlow` exists, creates a GLSLShader + shading group with `.shader` set to this folder's `shaders/furFlowShell.ogsfx` and assigns it (or reuses the furFlowShell node already on the mesh), turns on textured display in every model panel, then sets `Color0_Source` to the mesh's flow set and, if the mesh has its density set, `Color1_Source` to that + Use Density Map, and likewise `Color2_Source` + Use Packing Map for its packing set. GLSLShader only creates the `_Source` attributes after the effect has drawn, so that last step refreshes and retries on idle.
+- Fur material button (`scripts/flowmap_brush/fur_material.py`): loads `glslShader`, makes sure `furFlow` exists, creates a GLSLShader + shading group with `.shader` set to this folder's `shaders/furFlowShell.ogsfx` and assigns it (or reuses the furFlowShell node already on the mesh), turns on textured display in every model panel, then sets `Color0_Source` to the mesh's flow set and, if the mesh has its density set, `Color1_Source` to that + Use Density Map, and likewise `Color2_Source` + Use Packing Map for its packing set. GLSLShader only creates the `_Source` attributes after the effect has drawn, so that last step refreshes and retries on idle.
+- Windows: the brush window (`ui.py`) and bake window (`fur_bake.py`) are PySide widgets (PySide2 or 6 through `qt.py`), styled by `theme.py` (stylesheet plus Card, SliderRow, Segmented, MeshChip and Collapsible widgets). The line icons are SVGs in `icons/` drawn with `currentColor`; `icons.py` holds the palette (one accent per mode) and writes recolored copies to `%TEMP%/brushflow_icons` for the Flowmap menu items and the tool's toolbox icon (`draggerContext image1`). The window keeps its geometry in the `flowmapBrush_ui_geometry` optionVar and the Mesh setup state in `flowmapBrush_ui_setup_open`. The updater closes and reopens both windows through `ui.close()` / `is_open()` and `fur_bake.close()` / `is_open()`.
 - `install.mel` runs `tools/install.py`, which writes `Documents/maya/modules/flowmapBrush.mod` pointing at this folder and turns on Auto load.
 - Tests: `python tests/test_frames.py`, `python tests/test_fur_noise.py` and `python tests/test_uv_raster.py`.
 - Not tried yet: painting on skinned meshes.
