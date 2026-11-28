@@ -164,7 +164,9 @@ attribute APPDATA
 	vec3 inTangent : TANGENT;
 	vec3 inBinormal : BINORMAL;
 	vec4 inColor : COLOR0;
-	vec4 inDensity : COLOR1;
+	// TEXCOORD1, not COLOR1: Maya 2023 never offers a stream slot for COLOR1, but shows
+	// this one as "Color1" in Surface Data, where it can take a color set.
+	vec4 inDensity : TEXCOORD1;
 };
 
 attribute V2F

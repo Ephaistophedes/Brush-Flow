@@ -237,3 +237,6 @@ def show():
     _sync_from_selection()
     cmds.scriptJob(event=("SelectionChanged", _sync_from_selection), parent=WINDOW)
     cmds.showWindow(WINDOW)
+    # Maya reopens windows at their remembered size, which can be too short for newer controls.
+    if cmds.window(WINDOW, query=True, height=True) < 680:
+        cmds.window(WINDOW, edit=True, height=680)
