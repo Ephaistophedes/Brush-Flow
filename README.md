@@ -2,7 +2,7 @@
 
 **Comb and paint fur in Maya, and see the fur update while you paint.**
 
-Brush Flow gives you a brush that combs the direction of fur and paints how long and how thick it is, straight onto your model. It comes with a fur material, so you see real-looking fur in the viewport as you paint.
+Brush Flow gives you a brush that combs the direction of fur and paints how long, how thick and how fine it is, straight onto your model. It comes with a fur material, so you see real-looking fur in the viewport as you paint.
 
 ![Combing fur with Brush Flow](docs/images/swirl.gif)
 
@@ -27,6 +27,7 @@ Works in **Maya 2022 and 2023**. Nothing else to install.
 13. [Bake the fur pattern to an image](#13-bake-the-fur-pattern-to-an-image)
 14. [Tips and troubleshooting](#14-tips-and-troubleshooting)
 15. [Get updates](#15-get-updates)
+16. [What's new](#16-whats-new)
 
 ---
 
@@ -91,9 +92,9 @@ The brush works without it, but the fur material lets you see real fur while you
 
 ### The quick way
 
-Select your model and click **Assign Fur Material** in the brush window. That's it: it creates the fur material, puts it on the model, connects it to your painted colors (and to density, if you've painted any) and switches the viewport to textured view.
+Select your model and click **Assign Fur Material** in the brush window. That's it: it creates the fur material, puts it on the model, connects it to your painted colors (and to density and packing, if you've painted any) and switches the viewport to textured view.
 
-Clicking it again on a model that already has the fur material just reconnects it, so it's also the fix when the fur stops following your paint. If you paint density later, click it once more to hook density up.
+Clicking it again on a model that already has the fur material just reconnects it, so it's also the fix when the fur stops following your paint. If you paint density or packing later, click it once more to hook them up.
 
 ### By hand
 
@@ -122,7 +123,7 @@ If you'd rather set it up yourself, or you want to know what the button does:
 
 > If **furFlow** isn't in the list yet, click **Create color set** in the brush window first (or paint one stroke), then come back.
 >
-> Painting into a different color set (see **Flow set** in the brush window)? Pick that set here instead. Changing **Flow set** or **Density set** in the brush window also updates **Color0** / **Color1** on the fur material for you.
+> Painting into a different color set (see **Flow set** in the brush window)? Pick that set here instead. Changing **Flow set**, **Density set** or **Packing set** in the brush window also updates **Color0**, **Color1** or **Color2** on the fur material for you.
 
 **Step 6.** Click in the viewport and press **6** (textured view). The fur appears.
 
@@ -159,7 +160,7 @@ Hold **Shift** and drag to smooth. It evens out messy or jagged directions where
 
 ![Shift + drag smooths](docs/images/smooth.gif)
 
-In Length mode, Shift + drag smooths the lengths instead. In Density mode it smooths the density.
+In Length mode, Shift + drag smooths the lengths instead. In Density and Packing mode it smooths the density or packing.
 
 ---
 
@@ -167,7 +168,7 @@ In Length mode, Shift + drag smooths the lengths instead. In Density mode it smo
 
 Set **Symmetry** in the brush window to the axis your model is mirrored across: **X** for most characters and animals (left and right), **Y** for top and bottom, **Z** for front and back.
 
-Now every stroke paints the other side too. A second brush circle shows where the mirror side lands. It works in every mode: Comb, Length, Density and Shift smoothing.
+Now every stroke paints the other side too. A second brush circle shows where the mirror side lands. It works in every mode: Comb, Length, Density, Packing and Shift smoothing.
 
 - **Combing is mirrored.** Comb the left cheek back toward the ear and the right cheek gets combed back toward its ear too.
 - **The middle line lies flat.** Where the two brushes meet, like down a spine, the fur points along the middle line instead of to one side.
@@ -267,6 +268,8 @@ Packing only changes **Strands** hairs. Packed fur can still be thinned out with
 
 | Setting | What it does |
 | --- | --- |
+| **Mode** | What a stroke paints: **Comb** (direction), **Length**, **Density** or **Packing**. Only the settings for the chosen mode can be changed. |
+| **Radius**, **Strength**, **Falloff** | Brush size, how strong each stroke is, and how soft its edge is. See [Comb the fur](#4-comb-the-fur). |
 | **Assign Fur Material** | Puts the fur material on the selected model and connects it. See [Add the fur material](#3-add-the-fur-material). |
 | **Symmetry** | Paints both sides at once (Off, X, Y or Z). See [Paint both sides at once](#6-paint-both-sides-at-once). |
 | **Front faces only** | Only paints the side of the model facing you. Leave it on so you don't paint through to the back. |
@@ -274,6 +277,7 @@ Packing only changes **Strands** hairs. Packed fur can still be thinned out with
 | **Density set** | Which color set Density paints into. The fur material's **Color1** follows it. It can't be the same set as Flow set. |
 | **Packing set** | Which color set Packing paints into. The fur material's **Color2** follows it. It can't be the same set as Flow set or Density set. |
 | **Default length** | The fur length a model starts with, and what **Reset** goes back to. |
+| **Default density**, **Default packing** | What a model starts with for density and packing, and what **Reset density...** / **Reset packing...** go back to. |
 | **Flip green** | Only needed if a game engine or renderer shows your fur pointing the wrong way up or down. Ticking it flips the whole model; the fur in Maya stays the same. Leave it off otherwise. |
 | **Show direction arrows** | Draws arrows on the model showing which way the fur points. |
 | **Create color set** | Gets the model ready for painting. You can skip it: your first stroke does it for you. |
@@ -293,7 +297,7 @@ Select the model and open the Attribute Editor (**Ctrl + A**), then click the **
 
 | Setting | What it does |
 | --- | --- |
-| **Shell Count** | How many layers the fur is drawn with. More looks smoother, fewer is faster. |
+| **Shell Count** | How many layers the fur is drawn with, from 1 to 128. More looks smoother, fewer is faster. |
 | **Fur Length** | How long the fur is overall, in scene units (0.15 = 0.15 cm). A big model needs a bigger number: type it in, the slider only goes to 1. |
 | **Length From Blue** | How much your painted length counts. 1 = fully, 0 = ignore it. |
 | **Comb Strength** | How far the fur leans the way you combed it. |
@@ -382,7 +386,7 @@ At the bottom of the fur settings, **Debug > View** switches what the model show
 | **Vertex Color**: the colors you painted | **Noise Pattern**: where hair grows |
 | --- | --- |
 | ![Vertex Color view](docs/images/debug_vertex.png) | ![Noise Pattern view](docs/images/debug_noise.png) |
-| **Density**: the density you painted | |
+| **Density**: the density you painted | **Packing**: the packing you painted |
 | ![Density view](docs/images/debug_density.png) | |
 
 In Noise Pattern, white = full-length fur and black = bare skin. Painted density and packing show up here too when **Use Density Map** / **Use Packing Map** are on. **Density** shows just the density you painted (white = every hair). **Packing** shows just the packing you painted (white = fully packed). Set it back to **Fur** when you're done.
@@ -432,10 +436,32 @@ Click **Flowmap > Check for Updates...** at the top of Maya. Brush Flow asks Git
 
 ---
 
+## 16. What's new
+
+All changes, newest first.
+
+- **Packing brush.** A fourth brush mode paints finer, denser hairs in places like the face. See [Paint denser, finer fur](#9-paint-denser-finer-fur).
+- **Up to 128 fur shells** (was 32), for smoother long fur.
+- **Pick any color set.** The brush window's **Color sets** frame lets you paint into any color set already on the model, and the fur material follows your pick.
+- **Assign Fur Material button.** One click puts the fur material on the model and connects it. See [Add the fur material](#3-add-the-fur-material).
+- **Check for Updates** in the Flowmap menu. See [Get updates](#15-get-updates).
+- **Density brush.** Thins out hairs without making them shorter. See [Paint fur density](#8-paint-fur-density).
+- **B + drag** resizes the brush, and length has a **Subtract** operation.
+- **Symmetry.** Paint both sides of a model at once; the middle line combs along the mirror plane. See [Paint both sides at once](#6-paint-both-sides-at-once).
+- **Root and tip color maps.** Color the hairs from images instead of flat colors.
+- **Drag-and-drop installer** (`install.mel`) and this step-by-step guide.
+- **Layered fur noise** (Strands, Fractal, Ridged, Cells) and **Bake Fur Noise...** to save the pattern as a PNG. Fixed sliders that were stuck at 1.
+- **Fur material** (`furFlowShell.ogsfx`) that shows real fur in the viewport while you paint.
+- **Smooth directions across face edges**, so there are no hard steps between faces.
+- **Fixes for Maya 2023**: plugin loading and painting on the model.
+- **First version**: comb fur direction and paint fur length into vertex colors.
+
+---
+
 <details>
 <summary>For technical readers</summary>
 
-- Colors live in a per face-vertex color set, `furFlow` unless another set is picked as Flow set (stored on the shape as the string attribute `furFlowColorSet`; the density pick is `furFlowDensitySet`). Picking a set re-reads the brush's cache from it and sets the mesh's furFlowShell `Color0_Source` / `Color1_Source` to `color:<set>`; a picked set that doesn't exist yet is hooked up when the brush creates it. Red and green hold the hair direction in UV tangent space (`du * 0.5 + 0.5`, `dv * 0.5 + 0.5`, green = +V up, or −V with Flip green). Blue holds the length (0–1). Decode with `dir = normalize(rg * 2 - 1)` and treat the values as linear.
+- Colors live in a per face-vertex color set, `furFlow` unless another set is picked as Flow set (stored on the shape as the string attribute `furFlowColorSet`; the density pick is `furFlowDensitySet`, the packing pick `furFlowPackingSet`). Picking a set re-reads the brush's cache from it and sets the mesh's furFlowShell `Color0_Source` / `Color1_Source` / `Color2_Source` to `color:<set>`; a picked set that doesn't exist yet is hooked up when the brush creates it. Red and green hold the hair direction in UV tangent space (`du * 0.5 + 0.5`, `dv * 0.5 + 0.5`, green = +V up, or −V with Flip green). Blue holds the length (0–1). Decode with `dir = normalize(rg * 2 - 1)` and treat the values as linear.
 - Density lives in a second per face-vertex set, `furDensity`, stored as grey (r = g = b = density, 0–1). The shader reads it on `TEXCOORD1` (Maya 2023 offers no slot for a `COLOR1` stream; it lists this one as Color1, set to `color:furDensity`). A strand is dropped where `fract(strandSeed * 256) >= density`. Using the seed's low bits keeps thinning independent of Length Variation. With no Strands layer, height is multiplied by density instead.
 - Packing lives in a third set, `furPacking` (grey, 0–1; pick stored in `furFlowPackingSet`), read on `TEXCOORD2` (listed as Color2). Each Strands layer also evaluates a second strand grid at `Scale * PackMultiplier` with octave 1's seed. A normal strand is kept where `fract(strandSeed * 65536) >= packing`, a fine one shows where its own rank is `< packing`, and the taller one wins. Those are the seed's lowest 8 bits, so the packing rank is independent of the density rank. Both grids keep a fixed scale, so nothing swims while you paint.
 - The fur material is `shaders/furFlowShell.ogsfx`, generated by `tools/make_fur_shader.py` (one pass per shell, up to 128). After regenerating, click the Reload icon next to Shader File; Maya caches shaders by path.
