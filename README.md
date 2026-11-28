@@ -88,6 +88,16 @@ The yellow circle shows the brush size. To stop painting, pick another tool (for
 
 The brush works without it, but the fur material lets you see real fur while you paint. You only set it up once per model.
 
+### The quick way
+
+Select your model and click **Assign Fur Material** in the brush window. That's it: it creates the fur material, puts it on the model, connects it to your painted colors (and to density, if you've painted any) and switches the viewport to textured view.
+
+Clicking it again on a model that already has the fur material just reconnects it, so it's also the fix when the fur stops following your paint. If you paint density later, click it once more to hook density up.
+
+### By hand
+
+If you'd rather set it up yourself, or you want to know what the button does:
+
 **Step 1.** Select your model. In the **Rendering** menu set, choose **Lighting/Shading > Assign New Material...**
 (You can also right-click and hold on the model and pick **Assign New Material...**)
 
@@ -209,7 +219,7 @@ It paints just like length: **Replace** sets the density to **Value** (0 = bare 
 
 **Default density** is what a model starts with. **Reset density...** sets the whole model back to it, after asking first.
 
-**To see density on the fur**, tell the fur material where to find it (once per model):
+**To see density on the fur**, select the model and click **Assign Fur Material** again: it connects density and turns it on. Or do it by hand (once per model):
 
 1. Open the fur material's settings (**Ctrl + A**, **GLSLShader** tab).
 2. Under **Surface Data**, **right-click** the box next to **Color1** and choose **furDensity**.
@@ -232,6 +242,7 @@ Combing and length never change density, and painting density never changes them
 
 | Setting | What it does |
 | --- | --- |
+| **Assign Fur Material** | Puts the fur material on the selected model and connects it. See [Add the fur material](#3-add-the-fur-material). |
 | **Symmetry** | Paints both sides at once (Off, X, Y or Z). See [Paint both sides at once](#6-paint-both-sides-at-once). |
 | **Front faces only** | Only paints the side of the model facing you. Leave it on so you don't paint through to the back. |
 | **Default length** | The fur length a model starts with, and what **Reset** goes back to. |
@@ -396,6 +407,7 @@ Click **Flowmap > Check for Updates...** at the top of Maya. Brush Flow asks Git
 - Symmetry mirrors in object space (the shape's local X, Y or Z = 0 plane). The mirror dab is centered on the closest surface point to the mirrored hit (`MMeshIntersector`) and skipped if that point is farther than the brush radius. The stroke direction and the front-faces ray are mirrored with it. Where the two dabs overlap, a vertex takes the larger weight and combs toward the weight-mixed sum of both directions.
 - B + drag resize: while the tool is active, a Qt application event filter tracks the B key and swallows it (KeyPress and ShortcutOverride) outside text fields, so Maya's own B hotkey doesn't fire. Starting a drag on the mesh changes the radius by the world size of one pixel at the hit, so the circle's edge follows the cursor. Off the mesh, the radius doubles every 150 px. The new radius is saved to the `flowmapBrush_radius` optionVar.
 - Check for Updates (`scripts/flowmap_brush/updater.py`): if the install folder is a git clone it fetches `origin/main` and fast-forwards (refusing when tracked files have uncommitted changes). Otherwise it compares the latest commit from the GitHub API with `.brushflow_commit`, downloads the branch zip and overwrites only the files whose content differs (files removed upstream are left alone). Then it flushes undo, unloads the plugin, drops the `flowmap_brush` modules, loads the plugin again and reloads any `furFlowShell.ogsfx` GLSLShader nodes.
+- Assign Fur Material (`scripts/flowmap_brush/fur_material.py`): loads `glslShader`, makes sure `furFlow` exists, creates a GLSLShader + shading group with `.shader` set to this folder's `shaders/furFlowShell.ogsfx` and assigns it (or reuses the furFlowShell node already on the mesh), turns on textured display in every model panel, then sets `Color0_Source = color:furFlow` and, if the mesh has `furDensity`, `Color1_Source = color:furDensity` + Use Density Map. GLSLShader only creates the `_Source` attributes after the effect has drawn, so that last step refreshes and retries on idle.
 - `install.mel` runs `tools/install.py`, which writes `Documents/maya/modules/flowmapBrush.mod` pointing at this folder and turns on Auto load.
 - Tests: `python tests/test_frames.py`, `python tests/test_fur_noise.py` and `python tests/test_uv_raster.py`.
 - Not tried yet: painting on skinned meshes.

@@ -66,6 +66,11 @@ def _create(*_):
     _with_mesh(brush.ensure_color_set)
 
 
+def _assign_material(*_):
+    from . import fur_material
+    _with_mesh(fur_material.assign)
+
+
 def _reset(*_):
     def run(shape):
         answer = cmds.confirmDialog(
@@ -177,6 +182,9 @@ def show():
     cmds.separator(style="none", height=4)
     _controls["mesh"] = cmds.text(label="Mesh:", align="left")
     cmds.button(label="Activate Brush", height=34, command=lambda *_: brush.activate())
+    cmds.button(label="Assign Fur Material", annotation=(
+        "Put the furFlowShell GLSL shader on the selected mesh, hook it up to furFlow "
+        "(and furDensity) and switch the viewport to textured view."), command=_assign_material)
     cmds.text(label="LMB paint  |  Shift smooth  |  Ctrl flip add/subtract", align="left",
               font="smallPlainLabelFont")
     cmds.text(label="B + drag left/right: brush size", align="left", font="smallPlainLabelFont")
