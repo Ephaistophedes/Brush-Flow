@@ -5,6 +5,8 @@ Length (LMB):       B goes up (Add), down (Subtract) or toward a value (Replace)
                     Ctrl flips Add and Subtract.
 Density (LMB):      like Length, but paints the separate density color set
                     (1 = every strand, 0 = bare skin).
+Packing (LMB):      like Density, in the packing set (0 = normal strands,
+                    1 = finer, more tightly packed strands).
 B + LMB drag:       left/right changes the brush radius.
 Shift + LMB:        smooth directions (Comb mode), lengths or densities.
 Symmetry X/Y/Z:     every dab is repeated on the other side of the mesh's own axis.
@@ -20,7 +22,7 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaUI as omui
 
 from . import frames
-from .mesh_cache import FLIP_ATTR, MeshCache, density_set, flow_set
+from .mesh_cache import FLIP_ATTR, MeshCache, chosen_set, flow_set
 
 CONTEXT_NAME = "flowmapBrushCtx"
 DISPLAY_TYPE = "flowmapBrushDisplay"
@@ -29,7 +31,7 @@ STEP_PIXELS = 4.0
 DAB_SPACING = 0.1      # fraction of the radius the brush moves between dabs
 
 settings = {
-    "mode": "comb",            # "comb", "length" or "density"
+    "mode": "comb",            # "comb", "length", "density" or "packing"
     "radius": 1.0,             # world units
     "strength": 0.5,
     "falloff": "smooth",       # "smooth", "linear", "constant"
@@ -41,11 +43,17 @@ settings = {
     "density_value": 0.5,
     "density_flow": 0.1,
     "default_density": 1.0,
+    "packing_op": "replace",   # "add", "subtract" or "replace"
+    "packing_value": 1.0,
+    "packing_flow": 0.1,
+    "default_packing": 0.0,
     "front_only": True,
     "show_arrows": True,
     "symmetry": "off",         # "off", "x", "y", "z" (the mesh's own axes)
 }
 SYMMETRY_AXES = {"x": 0, "y": 1, "z": 2}
+# Modes that paint a grey value into their own color set (mesh_cache kinds).
+SCALAR_MODES = ("density", "packing")
 
 # Read by the display node's draw override every viewport refresh.
 # "circle" and "stroke" are lists: the brush, plus its mirror when symmetry is on.
@@ -110,7 +118,9 @@ def has_color_set(shape, color_set=None):
 def painted_set(shape=None):
     """The color set the current mode paints on `shape` (default: the selected mesh)."""
     shape = shape or selected_mesh()
-    return density_set(shape) if settings["mode"] == "density" else flow_set(shape)
+    if settings["mode"] in SCALAR_MODES:
+        return chosen_set(shape, settings["mode"])
+    return flow_set(shape)
 
 
 def _sets_changed(shape):
@@ -138,7 +148,7 @@ def _warn_history(shape):
 
 
 def _show_colors(shape):
-    """Display the set the current mode paints (the flow set if the density set is missing)."""
+    """Display the set the current mode paints (the flow set if that set is missing)."""
     color_set = painted_set(shape)
     if not has_color_set(shape, color_set):
         color_set = flow_set(shape)
@@ -149,7 +159,7 @@ def _show_colors(shape):
 
 def show_painted_set(shape):
     """Called when the mode changes, so the viewport shows what is being painted."""
-    if shape and (has_color_set(shape) or has_color_set(shape, density_set(shape))):
+    if shape and (has_color_set(shape) or any(has_color_set(shape, chosen_set(shape, k)) for k in SCALAR_MODES)):
         _show_colors(shape)
         refresh_view()
 
@@ -195,8 +205,16 @@ def _density_color(value):
 
 
 def ensure_density_set(shape):
-    """Create the density set (filled with the default density) if it is missing."""
-    name = density_set(shape)
+    ensure_scalar_set(shape, "density")
+
+
+def reset_density_set(shape):
+    reset_scalar_set(shape, "density")
+
+
+def ensure_scalar_set(shape, kind):
+    """Create the `kind` ("density"/"packing") set, filled with its default, if missing."""
+    name = chosen_set(shape, kind)
     if has_color_set(shape, name):
         _show_colors(shape)
         return
@@ -207,16 +225,16 @@ def ensure_density_set(shape):
         _show_colors(shape)
         if _cache is not None and _cache.shape == shape:
             _cache.read_colors()
-        fill_all(shape, _density_color(settings["default_density"]), name)
+        fill_all(shape, _density_color(settings["default_" + kind]), name)
     finally:
         cmds.undoInfo(closeChunk=True)
     om.MGlobal.displayInfo("Flowmap Brush: created color set '%s' on %s." % (name, shape))
     _sets_changed(shape)
 
 
-def reset_density_set(shape):
-    ensure_density_set(shape)
-    fill_all(shape, _density_color(settings["default_density"]), density_set(shape))
+def reset_scalar_set(shape, kind):
+    ensure_scalar_set(shape, kind)
+    fill_all(shape, _density_color(settings["default_" + kind]), chosen_set(shape, kind))
     refresh_view()
 
 
@@ -277,7 +295,7 @@ def apply_record(data, key):
     write_face_vertex_colors(data["shape"], data["faces"], data["verts"], colors, color_set)
     # A record from before the flow/density set was switched writes a set the cache doesn't hold.
     if (_cache is not None and _cache.shape == data["shape"]
-            and color_set in (_cache.flow_set, _cache.density_set)):
+            and color_set in _cache.set_names()):
         cached = _cache.colors_for(color_set)
         if len(cached) > max(data["corners"] or [0]):
             touched_faces = set()
@@ -411,8 +429,8 @@ def on_press(*_):
         om.MGlobal.displayWarning("Flowmap Brush: select a mesh to paint.")
         return
     ensure_color_set(shape)
-    if settings["mode"] == "density":
-        ensure_density_set(shape)
+    if settings["mode"] in SCALAR_MODES:
+        ensure_scalar_set(shape, settings["mode"])
     cache = get_cache(shape)
     modifier = cmds.draggerContext(CONTEXT_NAME, query=True, modifier=True)
     x, y = cmds.draggerContext(CONTEXT_NAME, query=True, anchorPoint=True)[:2]
@@ -779,10 +797,11 @@ def _dab(cache, dabs):
                     color = cache.colors[c]
                     color[0], color[1] = r, g
                     changed.append(c)
-    elif settings["mode"] == "density":
-        # Grey: r = g = b = density, so Show Vertex Color reads it directly.
-        changed = _paint_scalar(cache, cache.density_colors, (0, 1, 2), weighted, smooth,
-                                settings["density_op"], settings["density_value"], settings["density_flow"])
+    elif settings["mode"] in SCALAR_MODES:
+        # Grey: r = g = b = value, so Show Vertex Color reads it directly.
+        kind = settings["mode"]
+        changed = _paint_scalar(cache, cache.colors_for(_stroke["color_set"]), (0, 1, 2), weighted, smooth,
+                                settings[kind + "_op"], settings[kind + "_value"], settings[kind + "_flow"])
     else:
         changed = _paint_scalar(cache, cache.colors, (2,), weighted, smooth,
                                 settings["length_op"], settings["length_value"], settings["length_flow"])
@@ -794,7 +813,7 @@ def _dab(cache, dabs):
 
 
 def _paint_scalar(cache, colors, channels, weighted, smooth, op, value, flow):
-    """Length/Density painting: move channels[0] of each UV group toward a value
+    """Length/Density/Packing painting: move channels[0] of each UV group toward a value
     (Replace), up/down by `flow` (Add/Subtract, Ctrl flips) or toward the neighbor
     average (Shift smooth), then write the result to every channel in `channels`."""
     ch = channels[0]

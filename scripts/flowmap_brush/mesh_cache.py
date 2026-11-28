@@ -3,7 +3,8 @@
 Colors are per face-vertex ("corner") in the flow color set (`furFlow` unless another
 set was picked for the mesh), indexed in the same order Maya uses for
 MFnMesh.getVertices(): face by face, corner by corner. Painted fur density lives in a
-second set (`furDensity` by default), stored as grey (r = g = b = density).
+second set (`furDensity` by default), stored as grey (r = g = b = density), and painted
+packing (finer, more tightly packed strands) in a third (`furPacking`), grey the same way.
 Plain Python lists only (Maya 2022 has no bundled numpy).
 """
 
@@ -16,12 +17,15 @@ from . import frames
 
 COLOR_SET = "furFlow"
 DENSITY_SET = "furDensity"
+PACKING_SET = "furPacking"
 FLIP_ATTR = "furFlowFlipGreen"
 # String attributes on the mesh shape naming the color sets picked in the brush window.
-SET_ATTRS = {"flow": "furFlowColorSet", "density": "furFlowDensitySet"}
-DEFAULT_SETS = {"flow": COLOR_SET, "density": DENSITY_SET}
+SET_ATTRS = {"flow": "furFlowColorSet", "density": "furFlowDensitySet", "packing": "furFlowPackingSet"}
+DEFAULT_SETS = {"flow": COLOR_SET, "density": DENSITY_SET, "packing": PACKING_SET}
+SET_KINDS = ("flow", "density", "packing")
 UNSET_COLOR = (0.5, 0.5, 1.0, 1.0)
 UNSET_DENSITY = (1.0, 1.0, 1.0, 1.0)
+UNSET_PACKING = (0.0, 0.0, 0.0, 1.0)
 MAX_ARROWS = 1500
 
 
@@ -37,7 +41,7 @@ def matrix_key(dag):
 
 
 def chosen_set(shape, kind):
-    """The color set `shape` uses for `kind` ("flow" or "density")."""
+    """The color set `shape` uses for `kind` ("flow", "density" or "packing")."""
     attr = SET_ATTRS[kind]
     if shape and cmds.objExists(shape) and cmds.attributeQuery(attr, node=shape, exists=True):
         value = cmds.getAttr(shape + "." + attr)
@@ -52,6 +56,10 @@ def flow_set(shape):
 
 def density_set(shape):
     return chosen_set(shape, "density")
+
+
+def packing_set(shape):
+    return chosen_set(shape, "packing")
 
 
 def choose_set(shape, kind, name):
@@ -110,6 +118,7 @@ class MeshCache(object):
         self.flip = False
         self.flow_set = flow_set(shape)
         self.density_set = density_set(shape)
+        self.packing_set = packing_set(shape)
 
         self.points = [(p.x, p.y, p.z) for p in fn.getPoints(om.MSpace.kWorld)]
         self.vertex_normals = [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
@@ -220,6 +229,7 @@ class MeshCache(object):
         self._intersector = None
         self.colors = []
         self.density_colors = []
+        self.packing_colors = []
         self.read_colors()
 
     # ------------------------------------------------------------------ state
@@ -229,14 +239,21 @@ class MeshCache(object):
 
     def colors_for(self, color_set):
         """The cached per-corner RGBA list of `color_set`."""
-        return self.density_colors if color_set == self.density_set else self.colors
+        if color_set == self.density_set:
+            return self.density_colors
+        if color_set == self.packing_set:
+            return self.packing_colors
+        return self.colors
+
+    def set_names(self):
+        return (self.flow_set, self.density_set, self.packing_set)
 
     def update_set_names(self):
         """Re-read the picked set names; True (and colors re-read) if they changed."""
-        names = (flow_set(self.shape), density_set(self.shape))
-        if names == (self.flow_set, self.density_set):
+        names = (flow_set(self.shape), density_set(self.shape), packing_set(self.shape))
+        if names == self.set_names():
             return False
-        self.flow_set, self.density_set = names
+        self.flow_set, self.density_set, self.packing_set = names
         self.read_colors()
         return True
 
@@ -260,6 +277,7 @@ class MeshCache(object):
     def read_colors(self):
         self.colors = self._read_set(self.flow_set, UNSET_COLOR)
         self.density_colors = self._read_set(self.density_set, UNSET_DENSITY)
+        self.packing_colors = self._read_set(self.packing_set, UNSET_PACKING)
 
     def write_corners(self, corners, color_set=None):
         """Push the cached colors of `corners` in `color_set` to the mesh."""

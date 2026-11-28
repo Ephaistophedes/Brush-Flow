@@ -156,5 +156,65 @@ class DensityTests(unittest.TestCase):
         self.assertEqual(r * 65536.0, float(int(r * 65536.0)))
 
 
+class PackingTests(unittest.TestCase):
+    SIZE = 64
+
+    def _full(self, value):
+        return [[value] * self.SIZE for _ in range(self.SIZE)]
+
+    def test_packing_zero_changes_nothing(self):
+        p = all_types_params()
+        self.assertEqual(fn.bake(p, self.SIZE), fn.bake(p, self.SIZE, packing=self._full(0.0)))
+
+    def _strand_count(self, packing, mult=2):
+        p = strands_params()
+        p.update(L1Scale=10, PackMultiplier=mult, Thickness=0.2, Taper=0.0, LengthVariation=0.0, Jitter=0.0)
+        pattern = fn.Pattern(p)
+        seeds = set()
+        size = 200
+        for row in range(size):
+            for col in range(size):
+                h, s = pattern.evaluate((col + 0.5) / size, (row + 0.5) / size, packing)
+                if h > 0.0:
+                    seeds.add(s)
+        return len(seeds)
+
+    def test_full_packing_has_multiplier_squared_strands(self):
+        self.assertEqual(self._strand_count(0.0), 100)
+        self.assertEqual(self._strand_count(1.0), 400)
+        self.assertEqual(self._strand_count(1.0, mult=3), 900)
+
+    def test_half_packing_mixes_both_grids(self):
+        n = self._strand_count(0.5)
+        # About half the normal strands (50) plus half the fine ones (200).
+        self.assertTrue(190 <= n <= 310, n)
+
+    def test_fine_strands_are_thinner(self):
+        p = strands_params()
+        p.update(L1Scale=10, Thickness=0.3, Taper=0.0, LengthVariation=0.0, Jitter=0.0)
+        pattern = fn.Pattern(p)
+        size = 400
+        covered = {0.0: 0, 1.0: 0}
+        for packing in covered:
+            for row in range(size):
+                for col in range(size):
+                    covered[packing] += pattern.evaluate((col + 0.5) / size, (row + 0.5) / size, packing)[0] > 0
+        # 4x the strands at half the radius covers about the same area.
+        self.assertLess(abs(covered[1.0] - covered[0.0]) / float(covered[0.0]), 0.1)
+
+    def test_pack_rank_independent_of_density_rank(self):
+        both = 0
+        total = 2000
+        for i in range(total):
+            s = fn.to_unit(fn.pcg2d(i, 3)[0])
+            both += fn.strand_rank(s) < 0.5 and fn.pack_rank(s) < 0.5
+        self.assertTrue(0.2 <= both / float(total) <= 0.3, both)
+
+    def test_packing_tiles(self):
+        pattern = fn.Pattern(strands_params())
+        for t in (0.13, 0.5, 0.91):
+            self.assertAlmostEqual(pattern.evaluate(0.0, t, 0.6)[0], pattern.evaluate(1.0, t, 0.6)[0], places=9)
+
+
 if __name__ == "__main__":
     unittest.main()

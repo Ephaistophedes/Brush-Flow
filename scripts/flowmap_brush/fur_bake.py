@@ -3,9 +3,10 @@
 The image is the fur "height" pattern over UV 0..1 (white = full-length strand, black
 = no fur), exactly what the shader computes, via fur_noise.py.
 
-With "Bake density" on, the furDensity colors painted on a mesh are drawn into UV
-space (uv_raster.py) and thin the strands like the shader's Use Density Map does.
-That image belongs to that mesh's UV layout and no longer tiles.
+With "Bake painted density / packing" on, the furDensity and furPacking colors painted
+on a mesh are drawn into UV space (uv_raster.py) and thin or pack the strands like the
+shader's Use Density Map / Use Packing Map do. That image belongs to that mesh's UV
+layout and no longer tiles.
 """
 
 import os
@@ -15,7 +16,7 @@ import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
 from . import fur_noise, uv_raster
-from .mesh_cache import dag_path, density_set
+from .mesh_cache import dag_path, density_set, packing_set
 
 WINDOW = "flowmapFurBakeWindow"
 SHADER_FILE = "furFlowShell.ogsfx"
@@ -52,10 +53,16 @@ def read_params(node):
     return params
 
 
+def painted_sets(shape):
+    """[(kind, color set)] of the density / packing sets `shape` has."""
+    existing = cmds.polyColorSet(shape, query=True, allColorSets=True) or []
+    return [(kind, name) for kind, name in (("density", density_set(shape)), ("packing", packing_set(shape)))
+            if name in existing]
+
+
 def density_meshes(node=None):
-    """Mesh shapes with their density set; ones that use `node` come first."""
-    meshes = [m for m in cmds.ls(type="mesh", long=True, noIntermediate=True) or []
-              if density_set(m) in (cmds.polyColorSet(m, query=True, allColorSets=True) or [])]
+    """Mesh shapes with a density or packing set; ones that use `node` come first."""
+    meshes = [m for m in cmds.ls(type="mesh", long=True, noIntermediate=True) or [] if painted_sets(m)]
     assigned = set()
     if node:
         for sg in cmds.listConnections(node + ".outColor", type="shadingEngine") or []:
@@ -68,8 +75,9 @@ def density_meshes(node=None):
     return sorted(meshes, key=lambda m: (m not in assigned, m))
 
 
-def density_triangles(shape):
-    """UV triangles of `shape` with its density set's values (fan-triangulated faces)."""
+def density_triangles(shape, color_set=None, unset=1.0):
+    """UV triangles of `shape` with `color_set`'s values (default: its density set),
+    fan-triangulated faces."""
     fn = om.MFnMesh(dag_path(shape))
     uv_set = fn.currentUVSetName()
     if not uv_set:
@@ -77,7 +85,8 @@ def density_triangles(shape):
     us, vs = fn.getUVs(uv_set)
     uv_counts, uv_ids = fn.getAssignedUVs(uv_set)
     counts, _verts = fn.getVertices()
-    colors = fn.getFaceVertexColors(density_set(shape), om.MColor((1.0, 1.0, 1.0, 1.0)))
+    # Hold the array: indexing a temporary MColorArray reads freed memory.
+    colors = fn.getFaceVertexColors(color_set or density_set(shape), om.MColor((unset, unset, unset, 1.0)))
     triangles = []
     corner = 0
     uv_pos = 0
@@ -94,7 +103,8 @@ def density_triangles(shape):
 
 
 def bake_node(node, path, size, bits=8, density_mesh=None):
-    """Bake `node`'s pattern to `path`, thinned by `density_mesh`'s furDensity if given.
+    """Bake `node`'s pattern to `path`, thinned / packed by `density_mesh`'s painted
+    density and packing sets if given.
     Returns the seconds taken, or None if cancelled."""
     params = read_params(node)
     start = time.time()
@@ -112,19 +122,22 @@ def bake_node(node, path, size, bits=8, density_mesh=None):
         return True
 
     try:
-        density = None
-        if density_mesh:
-            cmds.progressWindow(edit=True, status="Drawing density from %s..." % density_mesh.split("|")[-1])
-            result = uv_raster.rasterize_density(density_triangles(density_mesh), size, progress)
+        maps = {}
+        for kind, color_set in (painted_sets(density_mesh) if density_mesh else []):
+            unset = 1.0 if kind == "density" else 0.0
+            cmds.progressWindow(edit=True, status="Drawing %s from %s..." % (kind, density_mesh.split("|")[-1]))
+            last[0] = -1
+            result = uv_raster.rasterize_density(density_triangles(density_mesh, color_set, unset),
+                                                 size, progress, empty=unset)
             if result is None:
                 return None
-            density, overlapped = result
+            maps[kind], overlapped = result
             if overlapped > size * size * 0.01:
                 cmds.warning("Flowmap Brush: %s has overlapping UVs; where they overlap the last "
-                             "face drawn sets the density." % density_mesh.split("|")[-1])
-            cmds.progressWindow(edit=True, status="Baking %dx%d..." % (size, size))
-            last[0] = -1
-        rows = fur_noise.bake(params, size, progress, density)
+                             "face drawn sets the %s." % (density_mesh.split("|")[-1], kind))
+        cmds.progressWindow(edit=True, status="Baking %dx%d..." % (size, size))
+        last[0] = -1
+        rows = fur_noise.bake(params, size, progress, maps.get("density"), maps.get("packing"))
     finally:
         cmds.progressWindow(endProgress=True)
     if rows is None:
@@ -168,7 +181,7 @@ def _fill_meshes(node):
         cmds.deleteUI(item)
     meshes = density_meshes(node if node and node != "(none)" else None)
     _controls["mesh_paths"] = meshes
-    for m in meshes or ["(no mesh with furDensity)"]:
+    for m in meshes or ["(no mesh with furDensity / furPacking)"]:
         cmds.menuItem(label=m.split("|")[-1] if m.startswith("|") else m, parent=menu)
     _density_toggled()
 
@@ -197,7 +210,8 @@ def _bake(*_):
     if cmds.checkBox(_controls["density"], query=True, value=True):
         meshes = _controls.get("mesh_paths") or []
         if not meshes:
-            cmds.warning("Flowmap Brush: no mesh has a furDensity color set (paint in Density mode first).")
+            cmds.warning("Flowmap Brush: no mesh has a furDensity or furPacking color set "
+                         "(paint in Density or Packing mode first).")
             return
         density_mesh = meshes[cmds.optionMenu(_controls["mesh"], query=True, select=True) - 1]
     cmds.optionVar(intValue=(OPTION_PREFIX + "density", int(density_mesh is not None)))
@@ -237,10 +251,10 @@ def show():
     saved_density = bool(cmds.optionVar(query=OPTION_PREFIX + "density")) \
         if cmds.optionVar(exists=OPTION_PREFIX + "density") else False
     _controls["density"] = cmds.checkBox(
-        label="Bake density (thin strands by a mesh's painted furDensity)", value=saved_density,
+        label="Bake painted density / packing from a mesh", value=saved_density,
         changeCommand=_density_toggled)
     _controls["mesh"] = cmds.optionMenu(label="Mesh")
-    cmds.text(label="With density the image fits that mesh's UVs only and no longer tiles.",
+    cmds.text(label="Then the image fits that mesh's UVs only and no longer tiles.",
               align="left", font="smallPlainLabelFont")
     _fill_meshes(nodes[0] if nodes else None)
     cmds.button(label="Bake", height=30, command=_bake)

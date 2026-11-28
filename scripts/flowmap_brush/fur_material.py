@@ -2,7 +2,7 @@
 
 Does in one click what README section 3 walks through by hand: makes a GLSLShader node that
 loads shaders/furFlowShell.ogsfx, assigns it, points its Color0 stream at the mesh's
-flow color set (and Color1 at its density set when it has one) and switches the
+flow color set (and Color1 / Color2 at its density / packing sets when it has them) and switches the
 viewport to textured view so the fur draws. apply_sets() re-points those Surface Data
 streams when a different set is picked in the brush window.
 
@@ -17,14 +17,15 @@ import maya.api.OpenMaya as om
 
 from . import brush
 from .fur_bake import SHADER_FILE, fur_shaders
-from .mesh_cache import density_set, flow_set
+from .mesh_cache import density_set, flow_set, packing_set
 
 RETRIES = 30
 
 
 def _streams(shape):
     """(GLSLShader stream attribute, color set) pairs for `shape`'s picked sets."""
-    return (("Color0_Source", flow_set(shape)), ("Color1_Source", density_set(shape)))
+    return (("Color0_Source", flow_set(shape)), ("Color1_Source", density_set(shape)),
+            ("Color2_Source", packing_set(shape)))
 
 
 def shader_path():
@@ -65,13 +66,15 @@ def _hook_streams(node, shape, tries=RETRIES):
                 % (node, streams[0][1]))
         return
     hooked = []
-    density = streams[1][1]
     for attr, color_set in streams:
         if brush.has_color_set(shape, color_set) and cmds.attributeQuery(attr, node=node, exists=True):
             cmds.setAttr(node + "." + attr, "color:" + color_set, type="string")
             hooked.append(color_set)
-    if density in hooked and cmds.attributeQuery("UseDensityMap", node=node, exists=True):
-        cmds.setAttr(node + ".UseDensityMap", True)
+    # Turn a map on only once its set is hooked up: an unhooked stream reads as 0,
+    # which would erase all fur (density) or swap every strand (packing).
+    for (_attr, color_set), toggle in zip(streams[1:], ("UseDensityMap", "UsePackingMap")):
+        if color_set in hooked and cmds.attributeQuery(toggle, node=node, exists=True):
+            cmds.setAttr(node + "." + toggle, True)
     cmds.refresh(force=True)
     om.MGlobal.displayInfo("Flowmap Brush: %s is on %s, reading %s."
                            % (node, shape.split("|")[-1], " and ".join(hooked)))

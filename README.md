@@ -20,12 +20,13 @@ Works in **Maya 2022 and 2023**. Nothing else to install.
 6. [Paint both sides at once](#6-paint-both-sides-at-once)
 7. [Paint fur length](#7-paint-fur-length)
 8. [Paint fur density](#8-paint-fur-density)
-9. [The rest of the brush window](#9-the-rest-of-the-brush-window)
-10. [Fur material settings](#10-fur-material-settings)
-11. [Debug views](#11-debug-views)
-12. [Bake the fur pattern to an image](#12-bake-the-fur-pattern-to-an-image)
-13. [Tips and troubleshooting](#13-tips-and-troubleshooting)
-14. [Get updates](#14-get-updates)
+9. [Paint denser, finer fur](#9-paint-denser-finer-fur)
+10. [The rest of the brush window](#10-the-rest-of-the-brush-window)
+11. [Fur material settings](#11-fur-material-settings)
+12. [Debug views](#12-debug-views)
+13. [Bake the fur pattern to an image](#13-bake-the-fur-pattern-to-an-image)
+14. [Tips and troubleshooting](#14-tips-and-troubleshooting)
+15. [Get updates](#15-get-updates)
 
 ---
 
@@ -76,9 +77,9 @@ The yellow circle shows the brush size. To stop painting, pick another tool (for
 
 | While painting | Does |
 | --- | --- |
-| **Drag** | Paints (comb, length or density, depending on **Mode**) |
+| **Drag** | Paints (comb, length, density or packing, depending on **Mode**) |
 | **Shift + drag** | Smooths |
-| **Ctrl + drag** | Swaps Add and Subtract when painting length or density |
+| **Ctrl + drag** | Swaps Add and Subtract when painting length, density or packing |
 | **B + drag** left or right | Makes the brush smaller or bigger |
 | **Ctrl + Z** | Undoes a whole stroke |
 
@@ -173,7 +174,7 @@ Now every stroke paints the other side too. A second brush circle shows where th
 - **Still one Ctrl + Z.** Undo removes both sides of the stroke.
 - **Only one side is painted?** The mirror side only paints where the model actually has surface. On a lopsided model, the parts with no match on the other side only get your side.
 
-Symmetry mirrors across the model's own center, not the world's. If the mirror circle lands in the wrong place, see [Tips and troubleshooting](#13-tips-and-troubleshooting).
+Symmetry mirrors across the model's own center, not the world's. If the mirror circle lands in the wrong place, see [Tips and troubleshooting](#14-tips-and-troubleshooting).
 
 Set it back to **Off** to paint one side only.
 
@@ -238,7 +239,29 @@ Combing and length never change density, and painting density never changes them
 
 ---
 
-## 9. The rest of the brush window
+## 9. Paint denser, finer fur
+
+Packing decides **how fine and tightly packed the hairs are** in a spot. Some places, like the face, need short, dense fur, while one noise setting gives the same hair size everywhere. Where you paint packing, the normal hairs are swapped for a finer grid: with the default **Pack Multiplier** of 2 there are 4 times as many hairs, each half as thick.
+
+Set **Mode** to **Packing**. The model turns grey: black = normal hairs, white = fully packed. Your first stroke gets the model ready by itself.
+
+It paints just like density: **Replace** sets the packing to **Value** (0 = normal hairs, 0.5 = a mix of both, 1 = only the fine hairs). **Add** and **Subtract** raise or lower it by **Flow**, and **Ctrl** flips them. **Shift** smooths, and **Ctrl + Z** undoes a whole stroke.
+
+**Default packing** is what a model starts with (0 = normal fur everywhere). **Reset packing...** sets the whole model back to it, after asking first.
+
+**To see packing on the fur**, select the model and click **Assign Fur Material** again: it connects packing and turns it on. Or do it by hand (once per model):
+
+1. Select the fur material.
+2. Under **Surface Data**, **right-click** the box next to **Color2** and choose **furPacking**.
+3. Tick **Packing > Use Packing Map**.
+
+**Pack Multiplier** (in the fur material's **Packing** settings) sets how much finer the packed hairs are: 2 = 4 times as many, 3 = 9 times, 4 = 16 times.
+
+Packing only changes **Strands** hairs. Packed fur can still be thinned out with density, and it keeps the length you painted. For short face fur, paint packing and lower the length there too.
+
+---
+
+## 10. The rest of the brush window
 
 ![The brush window](docs/images/window.png)
 
@@ -249,17 +272,18 @@ Combing and length never change density, and painting density never changes them
 | **Front faces only** | Only paints the side of the model facing you. Leave it on so you don't paint through to the back. |
 | **Flow set** | Which of the model's color sets Comb and Length paint into. The list shows every color set already on the model. **furFlow (new)** means the set doesn't exist yet and your first stroke creates it. The fur material's **Color0** follows your pick. |
 | **Density set** | Which color set Density paints into. The fur material's **Color1** follows it. It can't be the same set as Flow set. |
+| **Packing set** | Which color set Packing paints into. The fur material's **Color2** follows it. It can't be the same set as Flow set or Density set. |
 | **Default length** | The fur length a model starts with, and what **Reset** goes back to. |
 | **Flip green** | Only needed if a game engine or renderer shows your fur pointing the wrong way up or down. Ticking it flips the whole model; the fur in Maya stays the same. Leave it off otherwise. |
 | **Show direction arrows** | Draws arrows on the model showing which way the fur points. |
 | **Create color set** | Gets the model ready for painting. You can skip it: your first stroke does it for you. |
-| **Reset color set...** | Wipes all combing and length on the selected model, after asking first. Density is kept (it has its own **Reset density...**). |
+| **Reset color set...** | Wipes all combing and length on the selected model, after asking first. Density and packing are kept (they have their own **Reset density...** and **Reset packing...**). |
 
 ![Reset asks first](docs/images/reset-dialog.png)
 
 ---
 
-## 10. Fur material settings
+## 11. Fur material settings
 
 Select the model and open the Attribute Editor (**Ctrl + A**), then click the **GLSLShader** tab. All the fur settings are there. Drag any slider and the fur updates right away.
 
@@ -324,6 +348,13 @@ Ideas: for **clumps**, set Layer 3 to **Cells** on **Multiply** with a low Scale
 | --- | --- |
 | **Use Density Map** | Thins the fur where you painted density (see [Paint fur density](#8-paint-fur-density)). Set **Color1** to **furDensity** first. |
 
+### Packing
+
+| Setting | What it does |
+| --- | --- |
+| **Use Packing Map** | Swaps in finer, more tightly packed hairs where you painted packing (see [Paint denser, finer fur](#9-paint-denser-finer-fur)). Set **Color2** to **furPacking** first. |
+| **Pack Multiplier** | How much finer the packed hairs are: 2 = 4 times as many hairs, 3 = 9 times, 4 = 16 times. |
+
 ### Color
 
 | Setting | What it does |
@@ -344,7 +375,7 @@ Ideas: for **clumps**, set Layer 3 to **Cells** on **Multiply** with a low Scale
 
 ---
 
-## 11. Debug views
+## 12. Debug views
 
 At the bottom of the fur settings, **Debug > View** switches what the model shows:
 
@@ -354,11 +385,11 @@ At the bottom of the fur settings, **Debug > View** switches what the model show
 | **Density**: the density you painted | |
 | ![Density view](docs/images/debug_density.png) | |
 
-In Noise Pattern, white = full-length fur and black = bare skin. Painted density shows up here too when **Use Density Map** is on. **Density** shows just the density you painted (white = every hair). Set it back to **Fur** when you're done.
+In Noise Pattern, white = full-length fur and black = bare skin. Painted density and packing show up here too when **Use Density Map** / **Use Packing Map** are on. **Density** shows just the density you painted (white = every hair). **Packing** shows just the packing you painted (white = fully packed). Set it back to **Fur** when you're done.
 
 ---
 
-## 12. Bake the fur pattern to an image
+## 13. Bake the fur pattern to an image
 
 To use the fur pattern somewhere else (another renderer, a game engine), save it as an image:
 
@@ -375,11 +406,11 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 
 ![A baked noise image](docs/images/baked_noise.png)
 
-**Bake density** adds your painted density to the image: tick it and pick the painted model in **Mesh**. The image then fits that model's UVs only and doesn't tile any more. If the model has overlapping UVs, Maya warns you, and where they overlap one of the faces wins.
+**Bake painted density / packing** adds the density and packing you painted to the image: tick it and pick the painted model in **Mesh**. The image then fits that model's UVs only and doesn't tile any more. If the model has overlapping UVs, Maya warns you, and where they overlap one of the faces wins.
 
 ---
 
-## 13. Tips and troubleshooting
+## 14. Tips and troubleshooting
 
 - **The model is grey, no fur.** Press **6** in the viewport.
 - **I see the fur pattern but nothing sticks out.** Your model is big compared to the fur. Fur Length is in scene units, so on a large model the default 0.15 is too short to see. Type a bigger **Fur Length** (try about 5% of the model's size, e.g. 3 for a sphere 60 units across).
@@ -391,7 +422,7 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 - **B + drag doesn't resize the brush.** Click in the viewport first so Maya isn't typing into a text box, then hold **B** and drag. While the brush is active it takes over the **B** key, so Maya's own B shortcut does nothing until you switch tools.
 - **Moved the Brush Flow folder?** Drag `install.mel` into Maya again.
 
-## 14. Get updates
+## 15. Get updates
 
 Click **Flowmap > Check for Updates...** at the top of Maya. Brush Flow asks GitHub whether there's a newer version. If there is, it tells you what changed and asks before updating. Click **Update** and it downloads the new files into your Brush Flow folder and reloads itself, so you don't need to restart Maya.
 
@@ -406,12 +437,13 @@ Click **Flowmap > Check for Updates...** at the top of Maya. Brush Flow asks Git
 
 - Colors live in a per face-vertex color set, `furFlow` unless another set is picked as Flow set (stored on the shape as the string attribute `furFlowColorSet`; the density pick is `furFlowDensitySet`). Picking a set re-reads the brush's cache from it and sets the mesh's furFlowShell `Color0_Source` / `Color1_Source` to `color:<set>`; a picked set that doesn't exist yet is hooked up when the brush creates it. Red and green hold the hair direction in UV tangent space (`du * 0.5 + 0.5`, `dv * 0.5 + 0.5`, green = +V up, or −V with Flip green). Blue holds the length (0–1). Decode with `dir = normalize(rg * 2 - 1)` and treat the values as linear.
 - Density lives in a second per face-vertex set, `furDensity`, stored as grey (r = g = b = density, 0–1). The shader reads it on `TEXCOORD1` (Maya 2023 offers no slot for a `COLOR1` stream; it lists this one as Color1, set to `color:furDensity`). A strand is dropped where `fract(strandSeed * 256) >= density`. Using the seed's low bits keeps thinning independent of Length Variation. With no Strands layer, height is multiplied by density instead.
+- Packing lives in a third set, `furPacking` (grey, 0–1; pick stored in `furFlowPackingSet`), read on `TEXCOORD2` (listed as Color2). Each Strands layer also evaluates a second strand grid at `Scale * PackMultiplier` with octave 1's seed. A normal strand is kept where `fract(strandSeed * 65536) >= packing`, a fine one shows where its own rank is `< packing`, and the taller one wins. Those are the seed's lowest 8 bits, so the packing rank is independent of the density rank. Both grids keep a fixed scale, so nothing swims while you paint.
 - The fur material is `shaders/furFlowShell.ogsfx`, generated by `tools/make_fur_shader.py` (one pass per shell, up to 128). After regenerating, click the Reload icon next to Shader File; Maya caches shaders by path.
-- The bake uses the same integer hash as the shader (`scripts/flowmap_brush/fur_noise.py`), so they match pixel for pixel. From a script: `from flowmap_brush import fur_bake; fur_bake.bake_node("GLSLShader1", "C:/tmp/noise.png", 1024, bits=16)`. Add `density_mesh="|pSphere1|pSphereShape1"` to bake that mesh's density (UVs drawn by `uv_raster.py`, faces fan-triangulated).
+- The bake uses the same integer hash as the shader (`scripts/flowmap_brush/fur_noise.py`), so they match pixel for pixel. From a script: `from flowmap_brush import fur_bake; fur_bake.bake_node("GLSLShader1", "C:/tmp/noise.png", 1024, bits=16)`. Add `density_mesh="|pSphere1|pSphereShape1"` to bake that mesh's density and packing (UVs drawn by `uv_raster.py`, faces fan-triangulated).
 - Symmetry mirrors in object space (the shape's local X, Y or Z = 0 plane). The mirror dab is centered on the closest surface point to the mirrored hit (`MMeshIntersector`) and skipped if that point is farther than the brush radius. The stroke direction and the front-faces ray are mirrored with it. Where the two dabs overlap, a vertex takes the larger weight and combs toward the weight-mixed sum of both directions.
 - B + drag resize: while the tool is active, a Qt application event filter tracks the B key and swallows it (KeyPress and ShortcutOverride) outside text fields, so Maya's own B hotkey doesn't fire. Starting a drag on the mesh changes the radius by the world size of one pixel at the hit, so the circle's edge follows the cursor. Off the mesh, the radius doubles every 150 px. The new radius is saved to the `flowmapBrush_radius` optionVar.
 - Check for Updates (`scripts/flowmap_brush/updater.py`): if the install folder is a git clone it fetches `origin/main` and fast-forwards (refusing when tracked files have uncommitted changes). Otherwise it compares the latest commit from the GitHub API with `.brushflow_commit`, downloads the branch zip and overwrites only the files whose content differs (files removed upstream are left alone). Then it flushes undo, unloads the plugin, drops the `flowmap_brush` modules, loads the plugin again and reloads any `furFlowShell.ogsfx` GLSLShader nodes.
-- Assign Fur Material (`scripts/flowmap_brush/fur_material.py`): loads `glslShader`, makes sure `furFlow` exists, creates a GLSLShader + shading group with `.shader` set to this folder's `shaders/furFlowShell.ogsfx` and assigns it (or reuses the furFlowShell node already on the mesh), turns on textured display in every model panel, then sets `Color0_Source` to the mesh's flow set and, if the mesh has its density set, `Color1_Source` to that + Use Density Map. GLSLShader only creates the `_Source` attributes after the effect has drawn, so that last step refreshes and retries on idle.
+- Assign Fur Material (`scripts/flowmap_brush/fur_material.py`): loads `glslShader`, makes sure `furFlow` exists, creates a GLSLShader + shading group with `.shader` set to this folder's `shaders/furFlowShell.ogsfx` and assigns it (or reuses the furFlowShell node already on the mesh), turns on textured display in every model panel, then sets `Color0_Source` to the mesh's flow set and, if the mesh has its density set, `Color1_Source` to that + Use Density Map, and likewise `Color2_Source` + Use Packing Map for its packing set. GLSLShader only creates the `_Source` attributes after the effect has drawn, so that last step refreshes and retries on idle.
 - `install.mel` runs `tools/install.py`, which writes `Documents/maya/modules/flowmapBrush.mod` pointing at this folder and turns on Auto load.
 - Tests: `python tests/test_frames.py`, `python tests/test_fur_noise.py` and `python tests/test_uv_raster.py`.
 - Not tried yet: painting on skinned meshes.

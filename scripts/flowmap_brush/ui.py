@@ -3,7 +3,7 @@
 import maya.cmds as cmds
 
 from . import brush
-from .mesh_cache import all_color_sets, choose_set, chosen_set
+from .mesh_cache import SET_KINDS, all_color_sets, choose_set, chosen_set
 
 WINDOW = "flowmapBrushWindow"
 OPTION_PREFIX = "flowmapBrush_"
@@ -11,7 +11,7 @@ FALLOFFS = [("Smooth", "smooth"), ("Linear", "linear"), ("Constant", "constant")
 SYMMETRY = [("Off", "off"), ("X", "x"), ("Y", "y"), ("Z", "z")]
 NEW_SUFFIX = " (new)"
 NO_MESH = "(no mesh selected)"
-WINDOW_HEIGHT = 740
+WINDOW_HEIGHT = 900
 
 _controls = {}
 
@@ -87,15 +87,15 @@ def _reset(*_):
     _with_mesh(run)
 
 
-def _reset_density(*_):
+def _reset_scalar(kind):
     def run(shape):
         answer = cmds.confirmDialog(
-            title="Reset " + chosen_set(shape, "density"),
-            message="Set the density of every vertex to %.2f on %s?\n(Ctrl-Z undoes it.)"
-                    % (brush.settings["default_density"], shape.split("|")[-1]),
+            title="Reset " + chosen_set(shape, kind),
+            message="Set the %s of every vertex to %.2f on %s?\n(Ctrl-Z undoes it.)"
+                    % (kind, brush.settings["default_" + kind], shape.split("|")[-1]),
             button=["Reset", "Cancel"], defaultButton="Cancel", cancelButton="Cancel", dismissString="Cancel")
         if answer == "Reset":
-            brush.reset_density_set(shape)
+            brush.reset_scalar_set(shape, kind)
     _with_mesh(run)
 
 
@@ -122,12 +122,12 @@ def _sync_from_selection(*_):
 # ---------------------------------------------------------------- color set pickers
 
 def _fill_set_menus(shape):
-    """List the color sets on `shape` in the Flow set / Density set menus. A picked set
+    """List the color sets on `shape` in the Flow/Density/Packing set menus. A picked set
     the mesh doesn't have yet shows as "name (new)": the brush creates it on first use."""
     if not cmds.window(WINDOW, exists=True):
         return
     existing = all_color_sets(shape)
-    for kind in ("flow", "density"):
+    for kind in SET_KINDS:
         grp = _controls["set_" + kind]
         menu = grp + "|OptionMenu"
         for item in cmds.optionMenuGrp(grp, query=True, itemListLong=True) or []:
@@ -151,11 +151,11 @@ def _set_picked(kind, label):
     if not shape or label == NO_MESH:
         return
     name = label[:-len(NEW_SUFFIX)] if label.endswith(NEW_SUFFIX) else label
-    other = "density" if kind == "flow" else "flow"
-    if name == chosen_set(shape, other):
-        cmds.warning("Flowmap Brush: '%s' already holds the %s; pick a different set." % (name, other))
-        _fill_set_menus(shape)
-        return
+    for other in SET_KINDS:
+        if other != kind and name == chosen_set(shape, other):
+            cmds.warning("Flowmap Brush: '%s' already holds the %s; pick a different set." % (name, other))
+            _fill_set_menus(shape)
+            return
     if name == chosen_set(shape, kind):
         return
     choose_set(shape, kind, name)
@@ -165,7 +165,7 @@ def _set_picked(kind, label):
     node = fur_material.apply_sets(shape)
     _fill_set_menus(shape)
     cmds.inViewMessage(assistMessage="%s: %s now uses <hl>%s</hl>%s"
-                       % (shape.split("|")[-1], "flow" if kind == "flow" else "density", name,
+                       % (shape.split("|")[-1], kind, name,
                           " (and %s reads it)" % node if node else ""),
                        position="topCenter", fade=True)
 
@@ -189,7 +189,7 @@ def _brush_setting_changed(key):
 
 def _update_enable():
     mode = brush.settings["mode"]
-    for prefix in ("length", "density"):
+    for prefix in ("length",) + brush.SCALAR_MODES:
         cmds.frameLayout(_controls[prefix + "_frame"], edit=True, enable=mode == prefix)
         add = brush.settings[prefix + "_op"] in ("add", "subtract")
         cmds.floatSliderGrp(_controls[prefix + "_flow"], edit=True, enable=add)
@@ -209,8 +209,8 @@ def _slider(label, key, minimum, maximum, field_max=None, precision=3):
 
 
 def _scalar_frame(prefix, label):
-    """Operation + Flow + Value controls for Length or Density. The Density frame is left
-    open so its reset controls can follow; the caller closes it."""
+    """Operation + Flow + Value controls for Length, Density or Packing. The Density and
+    Packing frames are left open so their reset controls can follow; the caller closes them."""
     _controls[prefix + "_frame"] = cmds.frameLayout(label=label, collapsable=False, marginHeight=4)
     ops = ["add", "subtract", "replace"]
     op = brush.settings[prefix + "_op"]
@@ -240,21 +240,22 @@ def show():
     cmds.button(label="Activate Brush", height=34, command=lambda *_: brush.activate())
     cmds.button(label="Assign Fur Material", annotation=(
         "Put the furFlowShell GLSL shader on the selected mesh, hook it up to furFlow "
-        "(and furDensity) and switch the viewport to textured view."), command=_assign_material)
+        "(and furDensity / furPacking) and switch the viewport to textured view."), command=_assign_material)
     cmds.text(label="LMB paint  |  Shift smooth  |  Ctrl flip add/subtract", align="left",
               font="smallPlainLabelFont")
     cmds.text(label="B + drag left/right: brush size", align="left", font="smallPlainLabelFont")
 
     cmds.separator(height=8)
-    modes = ["comb", "length", "density"]
+    modes = ["comb", "length", "density", "packing"]
     mode = brush.settings["mode"]
-    cmds.radioButtonGrp(label="Mode", numberOfRadioButtons=3,
-                        labelArray3=("Comb (R/G)", "Length (B)", "Density"),
+    cmds.radioButtonGrp(label="Mode", numberOfRadioButtons=4,
+                        labelArray4=("Comb (R/G)", "Length (B)", "Density", "Packing"),
                         select=modes.index(mode) + 1 if mode in modes else 1,
-                        columnWidth4=(110, 85, 80, 70),
+                        columnWidth5=(40, 82, 78, 64, 64),
                         onCommand1=lambda *_: _mode_changed("comb"),
                         onCommand2=lambda *_: _mode_changed("length"),
-                        onCommand3=lambda *_: _mode_changed("density"))
+                        onCommand3=lambda *_: _mode_changed("density"),
+                        onCommand4=lambda *_: _mode_changed("packing"))
     _controls["radius"] = _slider("Radius", "radius", 0.001, max(50.0, brush.settings["radius"]),
                                   field_max=100000.0, precision=4)
     _slider("Strength", "strength", 0.0, 1.0)
@@ -282,7 +283,11 @@ def show():
     _scalar_frame("length", "Length (B)")
     _scalar_frame("density", "Density (1 = every strand, 0 = bare)")
     _slider("Default density", "default_density", 0.0, 1.0)
-    cmds.button(label="Reset density...", command=_reset_density)
+    cmds.button(label="Reset density...", command=lambda *_: _reset_scalar("density"))
+    cmds.setParent("..")
+    _scalar_frame("packing", "Packing (1 = finer, denser strands, 0 = normal)")
+    _slider("Default packing", "default_packing", 0.0, 1.0)
+    cmds.button(label="Reset packing...", command=lambda *_: _reset_scalar("packing"))
     cmds.setParent("..")
 
     cmds.frameLayout(label="Color sets", collapsable=False, marginHeight=4)
@@ -294,6 +299,10 @@ def show():
         label="Density set", columnWidth2=(110, 200),
         changeCommand=lambda label: _set_picked("density", label),
         annotation="The color set Density paints. The fur material's Color1 follows it.")
+    _controls["set_packing"] = cmds.optionMenuGrp(
+        label="Packing set", columnWidth2=(110, 200),
+        changeCommand=lambda label: _set_picked("packing", label),
+        annotation="The color set Packing paints. The fur material's Color2 follows it.")
     _slider("Default length", "default_length", 0.0, 1.0)
     _controls["flip"] = cmds.checkBox(label="Flip green (G = -V)", changeCommand=_flip_changed)
     cmds.checkBox(label="Show direction arrows", value=brush.settings["show_arrows"],

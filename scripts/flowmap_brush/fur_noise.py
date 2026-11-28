@@ -10,6 +10,8 @@ The pattern is a "height" in 0..1 per UV point. In the shader a fur shell at hei
 the strand length there.
 
 Painted density (the furDensity color set) thins the strands out: apply_density().
+Painted packing (the furPacking color set) swaps strands for a finer grid of smaller,
+more tightly packed ones: see _Layer.value().
 
 Hashing uses 32-bit integer math (pcg2d), which gives bit-identical results in GLSL
 and Python. Every layer tiles over UV 0..1: scales are rounded to whole numbers and
@@ -39,6 +41,13 @@ STRAND_DEFAULTS = {
     "LengthVariation": 0.4,
 }
 
+# Packing: a Strands layer's fine grid has PackMultiplier times its scale, so
+# PackMultiplier^2 times as many strands, each that much thinner.
+PACK_DEFAULTS = {
+    "PackMultiplier": 2,
+}
+PACK_MULTIPLIER_MAX = 4
+
 # Per-layer settings; the shader names them L1Type, L1Scale, ...
 LAYER_KEYS = ["Type", "Blend", "Scale", "Octaves", "Roughness", "Strength", "Low", "High", "Invert", "Seed"]
 
@@ -54,6 +63,7 @@ LAYER_DEFAULTS = [
 
 def default_params():
     params = dict(STRAND_DEFAULTS)
+    params.update(PACK_DEFAULTS)
     for i, layer in enumerate(LAYER_DEFAULTS):
         for key in LAYER_KEYS:
             params["L%d%s" % (i + 1, key)] = layer[key]
@@ -121,12 +131,21 @@ class _Layer(object):
         self.taper = float(strand["Taper"])
         self.jitter = float(strand["Jitter"])
         self.length_variation = float(strand["LengthVariation"])
-        self.octave_count = 1 if self.type == STRANDS else self.octaves
+        self.pack_multiplier = max(1, min(PACK_MULTIPLIER_MAX, int(strand["PackMultiplier"])))
+        self.fine_period = self.period * self.pack_multiplier
+        # Strands use octave 0 for the normal grid and octave 1 (its own seed) for the
+        # packed fine grid; the other types use one octave per noise octave.
+        self.octave_count = 2 if self.type == STRANDS else self.octaves
         self.tables = [None] * self.octave_count
         for o in range(self.octave_count):
-            n = self.period << o
+            n = self._octave_period(o)
             if n * n <= self.TABLE_LIMIT:
                 self.tables[o] = self._build_table(o, n)
+
+    def _octave_period(self, o):
+        if self.type == STRANDS:
+            return self.fine_period if o == 1 else self.period
+        return self.period << o
 
     def _hash(self, o, cx, cy):
         return cell_hash(cx, cy, layer_seed(self.index, o, self.seed))
@@ -185,15 +204,20 @@ class _Layer(object):
         bottom = c + (d - c) * ux
         return top + (bottom - top) * uy
 
-    def value(self, u, v):
+    def _strand(self, d, strand_seed):
+        r = max(self.thickness, 1e-4)
+        inside = 1.0 if d <= r else 0.0
+        cone = min(1.0, max(0.0, 1.0 - d / r))
+        return (inside + (cone - inside) * self.taper) * (1.0 - self.length_variation * strand_seed)
+
+    def value(self, u, v, packing=0.0):
         strand_seed = None
         if self.type == STRANDS:
             n = self.period
             d, strand_seed = self._nearest(0, n, u * n, v * n)
-            r = max(self.thickness, 1e-4)
-            inside = 1.0 if d <= r else 0.0
-            cone = min(1.0, max(0.0, 1.0 - d / r))
-            val = (inside + (cone - inside) * self.taper) * (1.0 - self.length_variation * strand_seed)
+            val = self._strand(d, strand_seed)
+            if packing > 0.0:
+                val, strand_seed = self._packed(u, v, packing, val, strand_seed)
         else:
             total = 0.0
             norm = 0.0
@@ -221,6 +245,20 @@ class _Layer(object):
         return val, strand_seed
 
 
+    def _packed(self, u, v, packing, val, strand_seed):
+        """Fade from the normal strands to the fine grid: a normal strand stays where its
+        pack rank >= packing, a fine one shows where its pack rank < packing, and the
+        taller of the two wins. Mirrors packStrands() in the shader."""
+        n = self.fine_period
+        d, fine_seed = self._nearest(1, n, u * n, v * n)
+        fine = self._strand(d, fine_seed) if pack_rank(fine_seed) < packing else 0.0
+        if pack_rank(strand_seed) < packing:
+            val = 0.0
+        if fine > val:
+            return fine, fine_seed
+        return val, strand_seed
+
+
 def blend(acc, val, mode, strength):
     if mode == MULTIPLY:
         return acc * (1.0 + (val - 1.0) * strength)
@@ -241,17 +279,18 @@ class Pattern(object):
     def __init__(self, params):
         merged = default_params()
         merged.update(params)
-        strand = dict((k, merged[k]) for k in STRAND_DEFAULTS)
+        strand = dict((k, merged[k]) for k in list(STRAND_DEFAULTS) + list(PACK_DEFAULTS))
         self.layers = [_Layer(i, merged, strand) for i in range(NUM_LAYERS)
                        if int(merged["L%dType" % (i + 1)]) != OFF]
         self.has_strands = any(layer.type == STRANDS for layer in self.layers)
 
-    def evaluate(self, u, v):
-        """(height 0..1, strand seed 0..1) at UV (u, v)."""
+    def evaluate(self, u, v, packing=0.0):
+        """(height 0..1, strand seed 0..1) at UV (u, v), with painted packing 0..1."""
         acc = 1.0
         strand_seed = 0.5
+        packing = min(1.0, max(0.0, packing))
         for layer in self.layers:
-            val, s = layer.value(u, v)
+            val, s = layer.value(u, v, packing)
             if s is not None:
                 strand_seed = s
             acc = blend(acc, val, layer.blend, layer.strength)
@@ -263,6 +302,14 @@ def strand_rank(strand_seed):
     to Length Variation (which uses the seed itself). Exact in float32, like GLSL's
     fract(strandSeed * 256.0)."""
     x = strand_seed * 256.0
+    return x - math.floor(x)
+
+
+def pack_rank(strand_seed):
+    """0..1 rank used by packing: the lowest 8 bits of the seed, so it is unrelated to
+    the density rank (dominated by the 8 bits above) and to Length Variation. Exact in
+    float32, like GLSL's fract(strandSeed * 65536.0)."""
+    x = strand_seed * 65536.0
     return x - math.floor(x)
 
 
@@ -278,11 +325,12 @@ def apply_density(height, strand_seed, has_strands, density):
 # ------------------------------------------------------------------ baking
 
 
-def bake(params, size, progress=None, density=None):
+def bake(params, size, progress=None, density=None, packing=None):
     """Rows (top row = V 1) of height values for a size x size texture.
 
     `density`, if given, is rows of 0..1 in the same layout (see uv_raster.py); it thins
-    the strands like the shader does, and the result no longer tiles.
+    the strands like the shader does, and the result no longer tiles. `packing` (same
+    layout) swaps in the finer packed strands the same way.
     `progress(fraction)` is called after each row; return False from it to cancel
     (bake then returns None).
     """
@@ -291,14 +339,17 @@ def bake(params, size, progress=None, density=None):
     inv = 1.0 / size
     for row in range(size):
         v = 1.0 - (row + 0.5) * inv  # images store the top row first; V runs up
-        if density is None:
+        if density is None and packing is None:
             values = [pattern.evaluate((col + 0.5) * inv, v)[0] for col in range(size)]
         else:
-            drow = density[row]
+            drow = density[row] if density is not None else None
+            prow = packing[row] if packing is not None else None
             values = []
             for col in range(size):
-                height, seed = pattern.evaluate((col + 0.5) * inv, v)
-                values.append(apply_density(height, seed, pattern.has_strands, drow[col]))
+                height, seed = pattern.evaluate((col + 0.5) * inv, v, prow[col] if prow else 0.0)
+                if drow is not None:
+                    height = apply_density(height, seed, pattern.has_strands, drow[col])
+                values.append(height)
         rows.append(values)
         if progress is not None and progress((row + 1.0) / size) is False:
             return None

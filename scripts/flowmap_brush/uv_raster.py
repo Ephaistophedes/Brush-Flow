@@ -1,8 +1,8 @@
-"""Draw per-corner density into a UV-space image, for baking density into the fur PNG.
+"""Draw per-corner density (or packing) into a UV-space image, for baking into the fur PNG.
 
 Each triangle is (uv0, uv1, uv2, d0, d1, d2) with UVs in Maya's convention (V up).
 Pixels covered by a triangle get its barycentric-blended density; pixels no triangle
-covers stay 1.0 (full fur). UVs outside 0..1 wrap into the tile, so a triangle in
+covers keep `empty` (1.0 = full fur for density, 0.0 = normal strands for packing). UVs outside 0..1 wrap into the tile, so a triangle in
 the UDIM-style 1..2 range lands on the same image. Where triangles overlap, the
 last one drawn wins.
 
@@ -12,13 +12,13 @@ Plain Python, no Maya imports, so it can be tested on its own.
 import math
 
 
-def rasterize_density(triangles, size, progress=None):
-    """Rows (top row = V 1, like fur_noise.bake) of 0..1 density.
+def rasterize_density(triangles, size, progress=None, empty=1.0):
+    """Rows (top row = V 1, like fur_noise.bake) of 0..1 density (or packing).
 
     `progress(fraction)` is called every so often; return False to cancel (returns None).
     Returns (rows, overlapped) where `overlapped` counts pixels drawn more than once.
     """
-    rows = [[1.0] * size for _ in range(size)]
+    rows = [[empty] * size for _ in range(size)]
     drawn = [bytearray(size) for _ in range(size)]
     overlapped = 0
     total = len(triangles)
