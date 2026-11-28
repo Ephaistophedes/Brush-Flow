@@ -169,15 +169,16 @@ def _add_menu():
         return
     _remove_menu()
     main = mel.eval("$flowmapTmp = $gMainWindow")
+    from flowmap_brush.icons import BAKE_ACCENT, BRAND, PALETTE, icon_file
     cmds.menu(MENU_NAME, label="Flowmap", parent=main, tearOff=True)
-    cmds.menuItem(label="Flowmap Brush...", parent=MENU_NAME,
-                  annotation="Comb fur direction (R/G) and paint fur length (B) as vertex colors",
+    cmds.menuItem(label="Flowmap Brush...", parent=MENU_NAME, image=icon_file("logo", BRAND),
+                  annotation="Comb fur direction and paint fur length, density and packing as vertex colors",
                   command="from flowmap_brush import ui; ui.show()", sourceType="python")
-    cmds.menuItem(label="Bake Fur Noise...", parent=MENU_NAME,
+    cmds.menuItem(label="Bake Fur Noise...", parent=MENU_NAME, image=icon_file("bake", BAKE_ACCENT),
                   annotation="Bake a furFlowShell shader's noise layers to a tileable PNG",
                   command="from flowmap_brush import fur_bake; fur_bake.show()", sourceType="python")
     cmds.menuItem(divider=True, parent=MENU_NAME)
-    cmds.menuItem(label="Check for Updates...", parent=MENU_NAME,
+    cmds.menuItem(label="Check for Updates...", parent=MENU_NAME, image=icon_file("update", PALETTE["text"]),
                   annotation="Get the latest Brush Flow from GitHub and reload it",
                   command="from flowmap_brush import updater; updater.check()", sourceType="python")
 

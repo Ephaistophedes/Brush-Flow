@@ -368,7 +368,20 @@ def activate():
     else:
         cmds.draggerContext(CONTEXT_NAME, space="screen", cursor="crossHair", undoMode="step",
                             name=CONTEXT_NAME, **callbacks)
+    update_tool_icon()
     cmds.setToolTo(CONTEXT_NAME)
+
+
+def update_tool_icon():
+    """Brush Flow's paint icon, in the current mode's color, in the toolbox while the
+    brush is the active tool."""
+    from .icons import MODE_ACCENT, icon_file
+    path = icon_file("paint", MODE_ACCENT.get(settings["mode"], MODE_ACCENT["comb"]))
+    if path and cmds.draggerContext(CONTEXT_NAME, exists=True):
+        try:
+            cmds.draggerContext(CONTEXT_NAME, edit=True, image1=path)
+        except RuntimeError:
+            pass
 
 
 def on_init(*_):
@@ -488,14 +501,8 @@ _key_watch = None
 
 
 def _qt():
-    try:
-        from PySide2 import QtCore, QtWidgets
-    except ImportError:
-        try:
-            from PySide6 import QtCore, QtWidgets
-        except ImportError:
-            return None, None
-    return QtCore, QtWidgets
+    from . import qt
+    return qt.QtCore, qt.QtWidgets
 
 
 def _install_key_watch():

@@ -213,8 +213,22 @@ def _update_download(root):
 
 # ---------------------------------------------------------------- reload
 
+def _brush_window_open():
+    try:
+        from flowmap_brush import ui
+        return ui.is_open()
+    except Exception:
+        return False
+
+
 def _close_windows():
-    for window in ("flowmapBrushWindow", "flowmapFurBakeWindow"):
+    for name in ("ui", "fur_bake"):
+        try:
+            module = __import__("flowmap_brush." + name, fromlist=[name])
+            module.close()
+        except Exception:
+            pass
+    for window in ("flowmapBrushWindow", "flowmapFurBakeWindow"):   # maya.cmds windows of old versions
         if cmds.window(window, exists=True):
             cmds.deleteUI(window)
 
@@ -233,7 +247,7 @@ def _reload_shaders():
 
 
 def _reload():
-    reopen = cmds.window("flowmapBrushWindow", exists=True)
+    reopen = _brush_window_open()
     _close_windows()
     try:
         if cmds.pluginInfo(PLUGIN, query=True, loaded=True):

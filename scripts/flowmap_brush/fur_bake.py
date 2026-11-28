@@ -15,15 +15,14 @@ import time
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
-from . import fur_noise, uv_raster
+from . import fur_noise, qt, uv_raster
 from .mesh_cache import SCALAR_KINDS, UNSET, all_color_sets, chosen_set, dag_path
 
-WINDOW = "flowmapFurBakeWindow"
+WINDOW = "flowmapFurBakeWindow"   # the maya.cmds window of earlier versions
 SHADER_FILE = "furFlowShell.ogsfx"
 OPTION_PREFIX = "flowmapFurBake_"
 SIZES = ["256", "512", "1024", "2048", "4096"]
 
-_controls = {}
 
 
 def fur_shaders():
@@ -156,6 +155,10 @@ def bake_node(node, path, size, bits=8, density_mesh=None):
 
 # ------------------------------------------------------------------ window
 
+NO_SHADER = "(no furFlowShell shader in the scene)"
+NO_PAINTED = "(no mesh with furDensity / furPacking)"
+_window = None
+
 
 def _default_path(node):
     workspace = cmds.workspace(query=True, rootDirectory=True) or os.path.expanduser("~")
@@ -163,62 +166,33 @@ def _default_path(node):
     return os.path.join(workspace, images, "%s_noise.png" % node).replace("\\", "/")
 
 
-def _browse(*_):
-    current = cmds.textField(_controls["path"], query=True, text=True)
-    picked = cmds.fileDialog2(fileFilter="PNG (*.png)", fileMode=0, caption="Save fur noise as",
-                              startingDirectory=os.path.dirname(current) if current else None)
-    if picked:
-        path = picked[0]
-        if not path.lower().endswith(".png"):
-            path += ".png"
-        cmds.textField(_controls["path"], edit=True, text=path)
+def _saved(name, default):
+    var = OPTION_PREFIX + name
+    return cmds.optionVar(query=var) if cmds.optionVar(exists=var) else default
 
 
-def _node_changed(node):
-    if node and node != "(none)":
-        cmds.textField(_controls["path"], edit=True, text=_default_path(node))
-        _fill_meshes(node)
-
-
-def _fill_meshes(node):
-    menu = _controls["mesh"]
-    for item in cmds.optionMenu(menu, query=True, itemListLong=True) or []:
-        cmds.deleteUI(item)
-    meshes = density_meshes(node if node and node != "(none)" else None)
-    _controls["mesh_paths"] = meshes
-    for m in meshes or ["(no mesh with furDensity / furPacking)"]:
-        cmds.menuItem(label=m.split("|")[-1] if m.startswith("|") else m, parent=menu)
-    _density_toggled()
-
-
-def _density_toggled(*_):
-    on = cmds.checkBox(_controls["density"], query=True, value=True)
-    cmds.optionMenu(_controls["mesh"], edit=True, enable=on and bool(_controls.get("mesh_paths")))
-
-
-def _bake(*_):
-    node = cmds.optionMenu(_controls["node"], query=True, value=True)
-    if not node or node == "(none)":
+def _bake_from_window(window):
+    node = window.shader.currentText()
+    if not node or node == NO_SHADER:
         cmds.warning("Flowmap Brush: no furFlowShell shader in the scene.")
         return
-    path = cmds.textField(_controls["path"], query=True, text=True).strip()
+    path = window.path.text().strip()
     if not path:
         cmds.warning("Flowmap Brush: choose a file to save to.")
         return
     if not path.lower().endswith(".png"):
         path += ".png"
-    size = int(cmds.optionMenu(_controls["size"], query=True, value=True))
-    bits = 16 if cmds.checkBox(_controls["bits16"], query=True, value=True) else 8
+    size = int(window.size.currentText())
+    bits = 16 if window.bits16.isChecked() else 8
     cmds.optionVar(stringValue=(OPTION_PREFIX + "size", str(size)))
     cmds.optionVar(intValue=(OPTION_PREFIX + "bits16", int(bits == 16)))
     density_mesh = None
-    if cmds.checkBox(_controls["density"], query=True, value=True):
-        meshes = _controls.get("mesh_paths") or []
-        if not meshes:
+    if window.painted.isChecked():
+        if not window.mesh_paths:
             cmds.warning("Flowmap Brush: no mesh has a furDensity or furPacking color set "
                          "(paint in Density or Packing mode first).")
             return
-        density_mesh = meshes[cmds.optionMenu(_controls["mesh"], query=True, select=True) - 1]
+        density_mesh = window.mesh_paths[window.mesh.currentIndex()]
     cmds.optionVar(intValue=(OPTION_PREFIX + "density", int(density_mesh is not None)))
     seconds = bake_node(node, path, size, bits, density_mesh)
     if seconds is None:
@@ -228,39 +202,159 @@ def _bake(*_):
         cmds.inViewMessage(amg="Baked <hl>%s</hl>" % os.path.basename(path), pos="topCenter", fade=True)
 
 
+if qt.AVAILABLE:
+    from . import theme
+    from .icons import BAKE_ACCENT, PALETTE as P
+    QtCore, QtWidgets = qt.QtCore, qt.QtWidgets
+
+    class BakeWindow(QtWidgets.QWidget):
+
+        def __init__(self, parent=None):
+            super(BakeWindow, self).__init__(parent)
+            self.setWindowFlags(QtCore.Qt.Window)
+            self.setObjectName("brushFlowBakeWindow")
+            self.setWindowTitle("Bake Fur Noise")
+            self.setWindowIcon(theme.icon("bake", BAKE_ACCENT, 32))
+            self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+            self.setStyleSheet(theme.stylesheet(BAKE_ACCENT))
+            self.mesh_paths = []
+            layout = QtWidgets.QVBoxLayout(self)
+            layout.setContentsMargins(14, 14, 14, 14)
+            layout.setSpacing(12)
+
+            header = QtWidgets.QHBoxLayout()
+            header.setSpacing(8)
+            mark = QtWidgets.QLabel()
+            mark.setPixmap(theme.pixmap("bake", BAKE_ACCENT, 26))
+            header.addWidget(mark)
+            header.addWidget(theme.label("Bake Fur Noise", "title"))
+            header.addStretch(1)
+            layout.addLayout(header)
+            layout.addWidget(theme.label(
+                "Saves the fur shader's noise as a grayscale PNG over UV 0..1 that tiles: "
+                "white is full-length fur, black is none.", "hint", wrap=True))
+
+            card = theme.Card("Image", "bake")
+            nodes = fur_shaders()
+            self.shader = QtWidgets.QComboBox()
+            self.shader.addItems(nodes or [NO_SHADER])
+            self.shader.setEnabled(bool(nodes))
+            self.shader.setToolTip("The furFlowShell shader whose noise layers are baked.")
+            self.shader.currentIndexChanged.connect(
+                lambda index: self._shader_changed(self.shader.itemText(index)))
+            card.body.addLayout(self._row("Shader", self.shader))
+
+            self.path = QtWidgets.QLineEdit(_default_path(nodes[0]) if nodes else "")
+            self.path.setToolTip("Where the PNG is saved.")
+            browse = theme.button("", "folder", P["text"], tooltip="Choose where to save the PNG.")
+            browse.clicked.connect(self._browse)
+            path_row = QtWidgets.QHBoxLayout()
+            path_row.setSpacing(6)
+            path_row.addWidget(self.path, 1)
+            path_row.addWidget(browse)
+            card.body.addLayout(self._row("Save to", path_row))
+
+            self.size = QtWidgets.QComboBox()
+            self.size.addItems(SIZES)
+            saved = str(_saved("size", "1024"))
+            self.size.setCurrentIndex(SIZES.index(saved) if saved in SIZES else SIZES.index("1024"))
+            self.size.setToolTip("Width and height in pixels. 2048 takes about 25 seconds.")
+            self.bits16 = theme.checkbox("16-bit", _saved("bits16", 0),
+                                         tooltip="16 bits per pixel: smoother gradients, bigger file.")
+            size_row = QtWidgets.QHBoxLayout()
+            size_row.setSpacing(12)
+            size_row.addWidget(self.size, 1)
+            size_row.addWidget(self.bits16)
+            card.body.addLayout(self._row("Size", size_row))
+            layout.addWidget(card)
+
+            painted = theme.Card("Painted fur", "density")
+            self.painted = theme.checkbox("Use painted density / packing", _saved("density", 0), tooltip=(
+                "Thin or pack the strands with the density and packing painted on a mesh, "
+                "like the shader's Use Density Map / Use Packing Map do."))
+            self.painted.toggled.connect(self._painted_toggled)
+            painted.body.addWidget(self.painted)
+            self.mesh = QtWidgets.QComboBox()
+            self.mesh.setToolTip("The mesh whose painted colors are used.")
+            painted.body.addLayout(self._row("Mesh", self.mesh))
+            self.painted_note = theme.label("The image then fits that mesh's UVs only and no longer tiles.",
+                                            "hint", wrap=True)
+            painted.body.addWidget(self.painted_note)
+            layout.addWidget(painted)
+
+            bake = theme.button("Bake", "bake", P["on_accent"], "primary", size=20,
+                                tooltip="Render the PNG now. Esc cancels.")
+            bake.clicked.connect(lambda *_: _bake_from_window(self))
+            layout.addWidget(bake)
+            layout.addStretch(1)
+            self._fill_meshes(nodes[0] if nodes else None)
+
+        @staticmethod
+        def _row(text, field):
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(10)
+            row.addWidget(theme.row_label(text))
+            if isinstance(field, QtWidgets.QLayout):
+                row.addLayout(field, 1)
+            else:
+                row.addWidget(field, 1)
+            return row
+
+        def _browse(self):
+            current = self.path.text()
+            picked = cmds.fileDialog2(fileFilter="PNG (*.png)", fileMode=0, caption="Save fur noise as",
+                                      startingDirectory=os.path.dirname(current) if current else None)
+            if picked:
+                path = picked[0]
+                if not path.lower().endswith(".png"):
+                    path += ".png"
+                self.path.setText(path)
+
+        def _shader_changed(self, node):
+            if node and node != NO_SHADER:
+                self.path.setText(_default_path(node))
+                self._fill_meshes(node)
+
+        def _fill_meshes(self, node):
+            self.mesh_paths = density_meshes(node if node and node != NO_SHADER else None)
+            self.mesh.clear()
+            self.mesh.addItems([m.split("|")[-1] if m.startswith("|") else m for m in self.mesh_paths]
+                               or [NO_PAINTED])
+            self._painted_toggled(self.painted.isChecked())
+
+        def _painted_toggled(self, on):
+            self.mesh.setEnabled(bool(on) and bool(self.mesh_paths))
+            self.painted_note.setEnabled(bool(on))
+
+        def closeEvent(self, event):
+            global _window
+            if _window is self:
+                _window = None
+            super(BakeWindow, self).closeEvent(event)
+
+
+def is_open():
+    return qt.alive(_window) and _window.isVisible()
+
+
+def close():
+    global _window
+    if qt.alive(_window):
+        _window.close()
+    _window = None
+
+
 def show():
+    global _window
+    if not qt.AVAILABLE:
+        cmds.warning("Flowmap Brush: the bake window needs PySide (Maya's Qt), which isn't available.")
+        return None
     if cmds.window(WINDOW, exists=True):
         cmds.deleteUI(WINDOW)
-    nodes = fur_shaders()
-    cmds.window(WINDOW, title="Bake Fur Noise", widthHeight=(420, 240))
-    cmds.columnLayout(adjustableColumn=True, rowSpacing=6, columnAttach=("both", 8))
-    cmds.text(label="Bakes the shader's noise layers to a tileable grayscale PNG over UV 0..1.",
-              align="left")
-    _controls["node"] = cmds.optionMenu(label="Shader", changeCommand=_node_changed)
-    for node in nodes or ["(none)"]:
-        cmds.menuItem(label=node)
-    cmds.rowLayout(numberOfColumns=2, adjustableColumn=1)
-    _controls["path"] = cmds.textField(text=_default_path(nodes[0]) if nodes else "")
-    cmds.button(label="...", width=30, command=_browse)
-    cmds.setParent("..")
-    cmds.rowLayout(numberOfColumns=2, adjustableColumn=2)
-    _controls["size"] = cmds.optionMenu(label="Size")
-    for s in SIZES:
-        cmds.menuItem(label=s)
-    saved = cmds.optionVar(query=OPTION_PREFIX + "size") if cmds.optionVar(exists=OPTION_PREFIX + "size") else "1024"
-    cmds.optionMenu(_controls["size"], edit=True, value=saved if saved in SIZES else "1024")
-    _controls["bits16"] = cmds.checkBox(label="16-bit",
-                                        value=bool(cmds.optionVar(query=OPTION_PREFIX + "bits16"))
-                                        if cmds.optionVar(exists=OPTION_PREFIX + "bits16") else False)
-    cmds.setParent("..")
-    saved_density = bool(cmds.optionVar(query=OPTION_PREFIX + "density")) \
-        if cmds.optionVar(exists=OPTION_PREFIX + "density") else False
-    _controls["density"] = cmds.checkBox(
-        label="Bake painted density / packing from a mesh", value=saved_density,
-        changeCommand=_density_toggled)
-    _controls["mesh"] = cmds.optionMenu(label="Mesh")
-    cmds.text(label="Then the image fits that mesh's UVs only and no longer tiles.",
-              align="left", font="smallPlainLabelFont")
-    _fill_meshes(nodes[0] if nodes else None)
-    cmds.button(label="Bake", height=30, command=_bake)
-    cmds.showWindow(WINDOW)
+    close()
+    _window = BakeWindow(qt.maya_main_window())
+    _window.resize(440, _window.sizeHint().height())
+    _window.show()
+    _window.raise_()
+    _window.activateWindow()
+    return _window

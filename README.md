@@ -68,17 +68,28 @@ The brush window opens:
 
 ![The brush window](docs/images/window.png)
 
+The window is built top to bottom in the order you use it:
+
+- **The name at the top right** is the model you'll paint. A green dot means it's ready; **Select a mesh** means nothing is selected yet.
+- **Start painting** turns the brush on. **Fur material** puts the fur on your model (see [Add the fur material](#3-add-the-fur-material)).
+- **The four tiles** pick what you paint: **Comb**, **Length**, **Density** or **Packing**. Each has its own color, and the whole window takes on that color, so you can always tell which one you're in. Only the settings for the chosen tile are shown, with a one-line reminder of what it does.
+- **Brush** holds the size, strength, edge and mirror settings.
+- **While painting** lists the keys you can hold.
+- **Mesh setup** (click it to open) has the rarely needed settings: which color sets to paint into, flipping green, and resetting.
+
+Hover over anything to see what it does.
+
 To paint:
 
 1. **Select your model** (it needs UVs).
-2. Click **Activate Brush**.
+2. Click **Start painting**.
 3. **Drag on the model.**
 
 The yellow circle shows the brush size. To stop painting, pick another tool (for example press **Q**).
 
 | While painting | Does |
 | --- | --- |
-| **Drag** | Paints (comb, length, density or packing, depending on **Mode**) |
+| **Drag** | Paints (comb, length, density or packing, depending on the tile you picked) |
 | **Shift + drag** | Smooths |
 | **Ctrl + drag** | Swaps Add and Subtract when painting length, density or packing |
 | **B + drag** left or right | Makes the brush smaller or bigger |
@@ -92,7 +103,7 @@ The brush works without it, but the fur material lets you see real fur while you
 
 ### The quick way
 
-Select your model and click **Assign Fur Material** in the brush window. That's it: it creates the fur material, puts it on the model, connects it to your painted colors (and to density and packing, if you've painted any) and switches the viewport to textured view.
+Select your model and click **Fur material** in the brush window. That's it: it creates the fur material, puts it on the model, connects it to your painted colors (and to density and packing, if you've painted any) and switches the viewport to textured view.
 
 Clicking it again on a model that already has the fur material just reconnects it, so it's also the fix when the fur stops following your paint. If you paint density or packing later, click it once more to hook them up.
 
@@ -121,9 +132,9 @@ If you'd rather set it up yourself, or you want to know what the button does:
 
 ![Set Color0 to furFlow](docs/images/mat5-color0.png)
 
-> If **furFlow** isn't in the list yet, click **Create color set** in the brush window first (or paint one stroke), then come back.
+> If **furFlow** isn't in the list yet, open **Mesh setup** in the brush window and click **Create flow set** first (or paint one stroke), then come back.
 >
-> Painting into a different color set (see **Flow set** in the brush window)? Pick that set here instead. Changing **Flow set**, **Density set** or **Packing set** in the brush window also updates **Color0**, **Color1** or **Color2** on the fur material for you.
+> Painting into a different color set (see **Mesh setup** in the brush window)? Pick that set here instead. Changing the **Comb & length**, **Density** or **Packing** set in **Mesh setup** also updates **Color0**, **Color1** or **Color2** on the fur material for you.
 
 **Step 6.** Click in the viewport and press **6** (textured view). The fur appears.
 
@@ -135,13 +146,13 @@ If you'd rather set it up yourself, or you want to know what the button does:
 
 ## 4. Comb the fur
 
-With **Mode** set to **Comb**, drag across the model. The fur turns to point the way you drag.
+Click the teal **Comb** tile, then drag across the model. The fur turns to point the way you drag.
 
 ![Combing](docs/images/comb_fur.gif)
 
-- **Radius**: the brush size. You can also hold **B** and drag left or right in the viewport to resize the brush.
+- **Size**: the brush size. You can also hold **B** and drag left or right in the viewport to resize the brush. Type a number in the box for sizes past the end of the slider.
 - **Strength**: how strongly each stroke turns the fur. Low strength lets you build up a direction slowly.
-- **Falloff**: how softly the brush fades at its edge (Smooth, Linear, or Constant for a hard edge).
+- **Falloff**: how softly the brush fades at its edge: **Soft**, **Linear**, or **Hard** for a sharp edge.
 - **Ctrl + Z** undoes a whole stroke.
 
 Without the fur material, the model shows the raw colors the brush paints. Turn on **Show direction arrows** to see which way the fur points:
@@ -166,7 +177,7 @@ In Length mode, Shift + drag smooths the lengths instead. In Density and Packing
 
 ## 6. Paint both sides at once
 
-Set **Symmetry** in the brush window to the axis your model is mirrored across: **X** for most characters and animals (left and right), **Y** for top and bottom, **Z** for front and back.
+Set **Mirror** in the brush window to the axis your model is mirrored across: **X** for most characters and animals (left and right), **Y** for top and bottom, **Z** for front and back.
 
 Now every stroke paints the other side too. A second brush circle shows where the mirror side lands. It works in every mode: Comb, Length, Density, Packing and Shift smoothing.
 
@@ -175,7 +186,7 @@ Now every stroke paints the other side too. A second brush circle shows where th
 - **Still one Ctrl + Z.** Undo removes both sides of the stroke.
 - **Only one side is painted?** The mirror side only paints where the model actually has surface. On a lopsided model, the parts with no match on the other side only get your side.
 
-Symmetry mirrors across the model's own center, not the world's. If the mirror circle lands in the wrong place, see [Tips and troubleshooting](#14-tips-and-troubleshooting).
+Mirror works across the model's own center, not the world's. If the mirror circle lands in the wrong place, see [Tips and troubleshooting](#14-tips-and-troubleshooting).
 
 Set it back to **Off** to paint one side only.
 
@@ -183,21 +194,21 @@ Set it back to **Off** to paint one side only.
 
 ## 7. Paint fur length
 
-Set **Mode** to **Length**. The window shows the length options:
+Click the amber **Length** tile. The window shows the length options:
 
 ![Length mode](docs/images/window_length.png)
 
-There are three ways to paint length.
+There are three ways to paint length: click **Add**, **Subtract** or **Replace**.
 
 ### Replace
 
-Drag to set the fur to the length in **Value**. 0 = no fur, 1 = full length. Use a low value to trim fur short, or 0 for a bald patch.
+Drag to set the fur to the length in **Target**. 0 = no fur, 1 = full length. Use a low value to trim fur short, or 0 for a bald patch.
 
 ![Replace: trim fur to a set length](docs/images/length_replace.gif)
 
 ### Add
 
-Drag to make fur **longer**. Hold **Ctrl** and drag to make it **shorter**. **Flow** sets how fast it grows or shrinks.
+Drag to make fur **longer**. Hold **Ctrl** and drag to make it **shorter**. **Amount per dab** sets how fast it grows or shrinks.
 
 ![Add mode](docs/images/window_add.png)
 
@@ -205,7 +216,7 @@ Drag to make fur **longer**. Hold **Ctrl** and drag to make it **shorter**. **Fl
 
 ### Subtract
 
-The opposite of Add: drag to make fur **shorter**. Hold **Ctrl** and drag to make it **longer**. **Flow** works the same way.
+The opposite of Add: drag to make fur **shorter**. Hold **Ctrl** and drag to make it **longer**. **Amount per dab** works the same way.
 
 Combing never changes length, and painting length never changes the direction.
 
@@ -215,15 +226,15 @@ Combing never changes length, and painting length never changes the direction.
 
 Density decides **how many hairs grow** in a spot. Length makes every hair shorter; density removes hairs, so the ones that stay keep their full length. Use it for thin fur on the belly, sparse patches, or bald spots.
 
-Set **Mode** to **Density**. The model turns grey: white = every hair, black = no hair. Your first stroke gets the model ready by itself.
+Click the green **Density** tile. The model turns grey: white = every hair, black = no hair. Your first stroke gets the model ready by itself.
 
 ![Density mode](docs/images/window_density.png)
 
-It paints just like length: **Replace** sets the density to **Value** (0 = bare skin, 0.5 = about half the hairs, 1 = all of them). **Add** and **Subtract** grow or thin it by **Flow**, and **Ctrl** flips them. **Shift** smooths, and **Ctrl + Z** undoes a whole stroke.
+It paints just like length: **Replace** sets the density to **Target** (0 = bare skin, 0.5 = about half the hairs, 1 = all of them). **Add** and **Subtract** grow or thin it by **Amount per dab**, and **Ctrl** flips them. **Shift** smooths, and **Ctrl + Z** undoes a whole stroke.
 
-**Default density** is what a model starts with. **Reset density...** sets the whole model back to it, after asking first.
+**Reset to** is what a model starts with. **Reset whole mesh...** sets the whole model back to it, after asking first.
 
-**To see density on the fur**, select the model and click **Assign Fur Material** again: it connects density and turns it on. Or do it by hand (once per model):
+**To see density on the fur**, select the model and click **Fur material** again: it connects density and turns it on. Or do it by hand (once per model):
 
 1. Open the fur material's settings (**Ctrl + A**, **GLSLShader** tab).
 2. Under **Surface Data**, **right-click** the box next to **Color1** and choose **furDensity**.
@@ -244,15 +255,15 @@ Combing and length never change density, and painting density never changes them
 
 Packing decides **how fine and tightly packed the hairs are** in a spot. Some places, like the face, need short, dense fur, while one noise setting gives the same hair size everywhere. Where you paint packing, the normal hairs are swapped for a finer grid: with the default **Pack Multiplier** of 2 there are 4 times as many hairs, each half as thick.
 
-Set **Mode** to **Packing**. The model turns grey: black = normal hairs, white = fully packed. Your first stroke gets the model ready by itself.
+Click the violet **Packing** tile. The model turns grey: black = normal hairs, white = fully packed. Your first stroke gets the model ready by itself.
 
 ![Packing mode](docs/images/window_packing.png)
 
-It paints just like density: **Replace** sets the packing to **Value** (0 = normal hairs, 0.5 = a mix of both, 1 = only the fine hairs). **Add** and **Subtract** raise or lower it by **Flow**, and **Ctrl** flips them. **Shift** smooths, and **Ctrl + Z** undoes a whole stroke.
+It paints just like density: **Replace** sets the packing to **Target** (0 = normal hairs, 0.5 = a mix of both, 1 = only the fine hairs). **Add** and **Subtract** raise or lower it by **Amount per dab**, and **Ctrl** flips them. **Shift** smooths, and **Ctrl + Z** undoes a whole stroke.
 
-**Default packing** is what a model starts with (0 = normal fur everywhere). **Reset packing...** sets the whole model back to it, after asking first.
+**Reset to** is what a model starts with (0 = normal fur everywhere). **Reset whole mesh...** sets the whole model back to it, after asking first.
 
-**To see packing on the fur**, select the model and click **Assign Fur Material** again: it connects packing and turns it on. Or do it by hand (once per model):
+**To see packing on the fur**, select the model and click **Fur material** again: it connects packing and turns it on. Or do it by hand (once per model):
 
 1. Select the fur material.
 2. Under **Surface Data**, **right-click** the box next to **Color2** and choose **furPacking**.
@@ -266,24 +277,31 @@ Packing only changes **Strands** hairs. Packed fur can still be thinned out with
 
 ## 10. The rest of the brush window
 
-![The brush window](docs/images/window.png)
+![The brush window with Mesh setup open](docs/images/window_setup.png)
 
 | Setting | What it does |
 | --- | --- |
-| **Mode** | What a stroke paints: **Comb** (direction), **Length**, **Density** or **Packing**. Only the settings for the chosen mode can be changed. |
-| **Radius**, **Strength**, **Falloff** | Brush size, how strong each stroke is, and how soft its edge is. See [Comb the fur](#4-comb-the-fur). |
-| **Assign Fur Material** | Puts the fur material on the selected model and connects it. See [Add the fur material](#3-add-the-fur-material). |
-| **Symmetry** | Paints both sides at once (Off, X, Y or Z). See [Paint both sides at once](#6-paint-both-sides-at-once). |
+| **Comb / Length / Density / Packing** tiles | What a stroke paints. Only the settings for the chosen tile are shown. |
+| **Size**, **Strength**, **Falloff** | Brush size, how strong each stroke is, and how soft its edge is. See [Comb the fur](#4-comb-the-fur). |
+| **Fur material** | Puts the fur material on the selected model and connects it. See [Add the fur material](#3-add-the-fur-material). |
+| **Mirror** | Paints both sides at once (Off, X, Y or Z). See [Paint both sides at once](#6-paint-both-sides-at-once). |
 | **Front faces only** | Only paints the side of the model facing you. Leave it on so you don't paint through to the back. |
-| **Flow set** | Which of the model's color sets Comb and Length paint into. The list shows every color set already on the model. **furFlow (new)** means the set doesn't exist yet and your first stroke creates it. The fur material's **Color0** follows your pick. |
-| **Density set** | Which color set Density paints into. The fur material's **Color1** follows it. It can't be the same set as Flow set. |
-| **Packing set** | Which color set Packing paints into. The fur material's **Color2** follows it. It can't be the same set as Flow set or Density set. |
-| **Default length** | The fur length a model starts with, and what **Reset** goes back to. |
-| **Default density**, **Default packing** | What a model starts with for density and packing, and what **Reset density...** / **Reset packing...** go back to. |
-| **Flip green** | Only needed if a game engine or renderer shows your fur pointing the wrong way up or down. Ticking it flips the whole model; the fur in Maya stays the same. Leave it off otherwise. |
-| **Show direction arrows** | Draws arrows on the model showing which way the fur points. |
-| **Create color set** | Gets the model ready for painting. You can skip it: your first stroke does it for you. |
-| **Reset color set...** | Wipes all combing and length on the selected model, after asking first. Density and packing are kept (they have their own **Reset density...** and **Reset packing...**). |
+| **Show direction arrows** (Comb) | Draws arrows on the model showing which way the fur points. |
+| **Reset to**, **Reset whole mesh...** (Density, Packing) | What a model starts with for density or packing, and the button that sets the whole model back to it, after asking first. |
+
+Click **Mesh setup** to open the rarely needed settings. The window remembers whether it's open.
+
+| Setting | What it does |
+| --- | --- |
+| **Comb & length** | Which of the model's color sets Comb and Length paint into. The list shows every color set already on the model. **furFlow (new)** means the set doesn't exist yet and your first stroke creates it. The fur material's **Color0** follows your pick. |
+| **Density** | Which color set Density paints into. The fur material's **Color1** follows it. It can't be the same set as Comb & length. |
+| **Packing** | Which color set Packing paints into. The fur material's **Color2** follows it. It can't be the same set as the other two. |
+| **Default length** | The fur length a model starts with, and what **Reset comb & length...** goes back to. |
+| **Flip green channel** | Only needed if a game engine or renderer shows your fur pointing the wrong way up or down. Ticking it flips the whole model; the fur in Maya stays the same. Leave it off otherwise. |
+| **Create flow set** | Gets the model ready for painting. You can skip it: your first stroke does it for you. |
+| **Reset comb & length...** | Wipes all combing and length on the selected model, after asking first. Density and packing are kept (they have their own **Reset whole mesh...** buttons). |
+
+The window remembers its size and place, and every setting, between Maya sessions.
 
 ![Reset asks first](docs/images/reset-dialog.png)
 
@@ -404,7 +422,7 @@ To use the fur pattern somewhere else (another renderer, a game engine), save it
    ![Bake Fur Noise](docs/images/bake-window.png)
 
 2. **Shader**: pick your fur material.
-3. Choose where to save the PNG with the **...** button.
+3. **Save to**: choose where the PNG goes with the folder button.
 4. **Size**: the image size. Bigger takes longer (about 1 second at 512, about 25 seconds at 2048). Tick **16-bit** for smoother tones.
 5. Click **Bake.**
 
@@ -412,7 +430,7 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 
 ![A baked noise image](docs/images/baked_noise.png)
 
-**Bake painted density / packing** adds the density and packing you painted to the image: tick it and pick the painted model in **Mesh**. The image then fits that model's UVs only and doesn't tile any more. If the model has overlapping UVs, Maya warns you, and where they overlap one of the faces wins.
+**Use painted density / packing** adds the density and packing you painted to the image: tick it and pick the painted model in **Mesh**. The image then fits that model's UVs only and doesn't tile any more. If the model has overlapping UVs, Maya warns you, and where they overlap one of the faces wins.
 
 ---
 
@@ -423,8 +441,8 @@ You get a black-and-white image matching the **Noise Pattern** view. It tiles se
 - **"Select a mesh to paint."** Click your model to select it, then paint.
 - **Nothing happens on some faces.** Those faces have no UVs. Give the model UVs first.
 - **My paint vanished.** Delete the model's history before painting (**Edit > Delete by Type > History**). Maya can rebuild a model with history and wipe the colors.
-- **Changed the model's shape or UVs?** Click **Activate Brush** again.
-- **The symmetry circle lands in the wrong place.** Symmetry mirrors across the model's own center, and that center isn't on the model's middle line. Move the model so its middle line sits on the world's center line (X = 0 for X symmetry), click **Modify > Freeze Transformations**, then click **Activate Brush** again. After that you can move the model anywhere.
+- **Changed the model's shape or UVs?** Click **Start painting** again.
+- **The mirror circle lands in the wrong place.** Mirror works across the model's own center, and that center isn't on the model's middle line. Move the model so its middle line sits on the world's center line (X = 0 for X mirror), click **Modify > Freeze Transformations**, then click **Start painting** again. After that you can move the model anywhere.
 - **B + drag doesn't resize the brush.** Click in the viewport first so Maya isn't typing into a text box, then hold **B** and drag. While the brush is active it takes over the **B** key, so Maya's own B shortcut does nothing until you switch tools.
 - **Moved the Brush Flow folder?** Drag `install.mel` into Maya again.
 
@@ -442,9 +460,10 @@ Click **Flowmap > Check for Updates...** at the top of Maya. Brush Flow asks Git
 
 All changes, newest first.
 
+- **New look for the brush and bake windows.** Big, easy-to-read controls with little icons and a color for each paint mode. Only the chosen mode's settings are shown, the rarely needed ones sit under **Mesh setup**, and the keys you can hold are listed right in the window. The Flowmap menu and the brush tool got icons too. Some names changed to plainer words: **Activate Brush** is **Start painting**, **Radius** is **Size**, **Flow** is **Amount per dab**, **Value** is **Target**, **Symmetry** is **Mirror**.
 - **Packing brush.** A fourth brush mode paints finer, denser hairs in places like the face. See [Paint denser, finer fur](#9-paint-denser-finer-fur).
 - **Up to 128 fur shells** (was 32), for smoother long fur.
-- **Pick any color set.** The brush window's **Color sets** frame lets you paint into any color set already on the model, and the fur material follows your pick.
+- **Pick any color set.** The brush window's color set pickers let you paint into any color set already on the model, and the fur material follows your pick.
 - **Assign Fur Material button.** One click puts the fur material on the model and connects it. See [Add the fur material](#3-add-the-fur-material).
 - **Check for Updates** in the Flowmap menu. See [Get updates](#15-get-updates).
 - **Density brush.** Thins out hairs without making them shorter. See [Paint fur density](#8-paint-fur-density).
