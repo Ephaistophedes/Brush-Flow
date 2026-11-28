@@ -2,7 +2,7 @@
 
 **Comb and paint fur in Maya, and see the fur update while you paint.**
 
-Brush Flow gives you a brush that combs the direction of fur and paints how long it is, straight onto your model. It comes with a fur material, so you see real-looking fur in the viewport as you paint.
+Brush Flow gives you a brush that combs the direction of fur and paints how long and how thick it is, straight onto your model. It comes with a fur material, so you see real-looking fur in the viewport as you paint.
 
 ![Combing fur with Brush Flow](docs/images/swirl.gif)
 
@@ -176,6 +176,8 @@ Density decides **how many hairs grow** in a spot. Length makes every hair short
 
 Set **Mode** to **Density**. The model turns grey: white = every hair, black = no hair. Your first stroke gets the model ready by itself.
 
+![Density mode](docs/images/window_density.png)
+
 It paints just like length: **Replace** sets the density to **Value** (0 = bare skin, 0.5 = about half the hairs, 1 = all of them). **Add** and **Subtract** grow or thin it by **Flow**, and **Ctrl** flips them. **Shift** smooths, and **Ctrl + Z** undoes a whole stroke.
 
 **Default density** is what a model starts with. **Reset density...** sets the whole model back to it, after asking first.
@@ -188,6 +190,8 @@ It paints just like length: **Replace** sets the density to **Value** (0 = bare 
 
 > **Leave Use Density Map off** until Color1 is set, or the fur can disappear.
 > **No Color1 in the list?** Click the **Reload** icon next to **Shader File** once, then look again.
+
+![A bald spot, a thin patch and a half-density patch](docs/images/density_fur.png)
 
 Density thins out **Strands** hairs. If none of your noise layers are set to Strands, there are no single hairs to remove, so density fades the fur's height instead.
 
@@ -272,6 +276,12 @@ Out of the box: Layer 1 makes the hairs, Layer 2 makes the fur patchy, Layer 3 i
 
 Ideas: for **clumps**, set Layer 3 to **Cells** on **Multiply** with a low Scale. For **streaks**, set it to **Ridged** on **Min**.
 
+### Density
+
+| Setting | What it does |
+| --- | --- |
+| **Use Density Map** | Thins the fur where you painted density (see [Paint fur density](#7-paint-fur-density)). Set **Color1** to **furDensity** first. |
+
 ### Color
 
 | Setting | What it does |
@@ -299,6 +309,8 @@ At the bottom of the fur settings, **Debug > View** switches what the model show
 | **Vertex Color**: the colors you painted | **Noise Pattern**: where hair grows |
 | --- | --- |
 | ![Vertex Color view](docs/images/debug_vertex.png) | ![Noise Pattern view](docs/images/debug_noise.png) |
+| **Density**: the density you painted | |
+| ![Density view](docs/images/debug_density.png) | |
 
 In Noise Pattern, white = full-length fur and black = bare skin. Painted density shows up here too when **Use Density Map** is on. **Density** shows just the density you painted (white = every hair). Set it back to **Fur** when you're done.
 
